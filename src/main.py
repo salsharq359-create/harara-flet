@@ -15,33 +15,54 @@ try:
 except Exception:  # noqa: BLE001  (the app still works without notifications)
     ftn = None
 
-from core import actions, usage
+from core import actions, i18n, usage
+from core.i18n import level_label, t
+from core.algorithms import RollingWindow
 from core.platform_info import current_platform
-from core.rules import LAPTOP_HOT_FROM, LEVEL_LABEL, LEVEL_ORDER, format_temp, suggestions_for
+from core.rules import LAPTOP_HOT_FROM, LEVEL_ORDER, format_temp, suggestions_for
 from core.sensors import make_sensor
 from core.storage import Store
 from monitor import Monitor
 
 PLATFORM = current_platform()
+APP_VERSION = "0.5.0"
+LICENCES = [  # TM260 Meeting 5: credit every open-source part and its licence
+    ("Python", "Python Software Foundation License"),
+    ("Flet, flet-notifications", "Apache License 2.0"),
+    ("cryptography", "Apache License 2.0 or BSD 3-Clause"),
+    ("SQLite", "Public domain"),
+    ("Pyjnius, Pyobjus", "MIT License"),
+    ("Material Icons, Roboto (Flutter)", "Apache License 2.0"),
+]
 
-NAVY = "#132839"
-GREY = "#4A5A6D"
-ORANGE = "#EA580C"
-ORANGE_DARK = "#C2410B"
-ORANGE_TEXT = "#9A3412"
-TEAL = "#0F766E"
-CREAM = "#FBFAF7"
-CARD = "#F2F4F7"
-WARM_CARD = "#FDF0E6"
-MINT = "#E3F2EF"
-WHITE = "#FFFFFF"
-BAR = "#4D5C6E"
-TRACK = "#F6E4D8"
-LEVEL_COLOR = {"normal": TEAL, "warm": "#B45309", "hot": ORANGE, "critical": "#7F1D1D"}
-LEVEL_BG = {"normal": "#D9F0EC", "warm": "#FBEBC8", "hot": "#FDE0CC", "critical": "#FDD9D9"}
+# الألوان حسب الدور، بنسختين: فاتح وليلي. apply_palette() يبدّلها قبل كل رسم.
+LIGHT = dict(
+    NAVY="#132839", GREY="#4A5A6D", BTN="#132839", BTN_FG="#FFFFFF", ORANGE="#EA580C",
+    ORANGE_DARK="#C2410B", ORANGE_TEXT="#9A3412", TEAL="#0F766E", CREAM="#FBFAF7", CARD="#F2F4F7",
+    WARM_CARD="#FDF0E6", MINT="#E3F2EF", SURFACE="#FFFFFF", WHITE="#FFFFFF", BAR="#4D5C6E",
+    TRACK="#F6E4D8", BORDER="#E2E6EC", LEVEL_FG="#FFFFFF",
+    LEVEL_COLOR={"normal": "#0F766E", "warm": "#B45309", "hot": "#EA580C", "critical": "#7F1D1D"},
+    LEVEL_BG={"normal": "#D9F0EC", "warm": "#FBEBC8", "hot": "#FDE0CC", "critical": "#FDD9D9"})
+DARK = dict(
+    NAVY="#E8EDF3", GREY="#A7B3C2", BTN="#E8EDF3", BTN_FG="#0E1726", ORANGE="#F07A3C",
+    ORANGE_DARK="#F07A3C", ORANGE_TEXT="#FDBA8C", TEAL="#3CC2B2", CREAM="#0E1726", CARD="#18233A",
+    WARM_CARD="#33241B", MINT="#15302E", SURFACE="#1B2740", WHITE="#FFFFFF", BAR="#7A8BA3",
+    TRACK="#2A3550", BORDER="#2E3B52", LEVEL_FG="#0E1726",
+    LEVEL_COLOR={"normal": "#3CC2B2", "warm": "#F2A33A", "hot": "#F07A3C", "critical": "#F87171"},
+    LEVEL_BG={"normal": "#15302E", "warm": "#3A2E14", "hot": "#3A2418", "critical": "#3A1A1A"})
+DARK_ON = False
+
+
+def apply_palette(dark: bool) -> None:
+    global DARK_ON
+    DARK_ON = bool(dark)
+    globals().update(DARK if dark else LIGHT)
+
+
+apply_palette(False)
 W500, W600, W700 = ft.FontWeight.W_500, ft.FontWeight.W_600, ft.FontWeight.W_700
 
-ALERT_ID, WEEKLY_ID = 10, 11
+ALERT_ID, WEEKLY_ID, CHARGE_ID = 10, 11, 12
 TICK_SECONDS = 3 if PLATFORM == "desktop" else 30
 
 
@@ -49,19 +70,21 @@ def clock_label(ts: float, minutes: bool = False) -> str:
     """'7pm' / '7:03pm' (بدون %-I عشان ويندوز)."""
     d = datetime.fromtimestamp(ts)
     hour = d.hour % 12 or 12
-    ampm = "am" if d.hour < 12 else "pm"
-    return f"{hour}:{d.minute:02d}{ampm}" if minutes else f"{hour}{ampm}"
+    ampm = t("am") if d.hour < 12 else t("pm")
+    sep = " " if i18n.is_rtl() else ""
+    return f"{hour}:{d.minute:02d}{sep}{ampm}" if minutes else f"{hour}{sep}{ampm}"
 
 
-def txt(value, size=16, weight=None, color=NAVY, **kw):
-    return ft.Text(value, size=size, weight=weight, color=color, **kw)
+def txt(value, size=16, weight=None, color=None, **kw):
+    return ft.Text(value, size=size, weight=weight, color=color or NAVY, **kw)
 
 
-def card(content, bgcolor=CARD, padding=16, radius=14, **kw):
-    return ft.Container(content=content, bgcolor=bgcolor, border_radius=radius, padding=padding, **kw)
+def card(content, bgcolor=None, padding=16, radius=14, **kw):
+    return ft.Container(content=content, bgcolor=bgcolor or CARD, border_radius=radius, padding=padding, **kw)
 
 
-def pill(text, on_click, bg=NAVY, fg=WHITE, outline=False, expand=True, height=52):
+def pill(text, on_click, bg=None, fg=None, outline=False, expand=True, height=52):
+    bg, fg = bg or BTN, fg or BTN_FG
     style = ft.ButtonStyle(
         bgcolor=ft.Colors.TRANSPARENT if outline else bg,
         color=fg if not outline else NAVY,
@@ -94,29 +117,40 @@ class HararaApp:
         self.log_week = False
         self.session_message = ""
         self._consent_open = False
-        self.app_name_field = ft.TextField(hint_text="App name, e.g. Game or Video", border_radius=12,
-                                           bgcolor=WHITE, color=NAVY)
-        self.pass_field = ft.TextField(hint_text="Passphrase (8+ characters)", password=True,
-                                       can_reveal_password=True, border_radius=12, bgcolor=WHITE, color=NAVY)
+        self.app_name_field = ft.TextField(border_radius=12)
+        self.pass_field = ft.TextField(password=True, can_reveal_password=True, border_radius=12)
         self.body = ft.Column(spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
-        self.nav = ft.NavigationBar(
-            on_change=self._nav_changed, bgcolor=WHITE, indicator_color=MINT,
-            destinations=[
-                ft.NavigationBarDestination(icon=ft.Icons.THERMOSTAT_OUTLINED, selected_icon=ft.Icons.THERMOSTAT, label="Home"),
-                ft.NavigationBarDestination(icon=ft.Icons.INSIGHTS_OUTLINED, selected_icon=ft.Icons.INSIGHTS, label="Log"),
-                ft.NavigationBarDestination(icon=ft.Icons.APPS_OUTLINED, selected_icon=ft.Icons.APPS, label="Apps"),
-                ft.NavigationBarDestination(icon=ft.Icons.SETTINGS_OUTLINED, selected_icon=ft.Icons.SETTINGS, label="Settings"),
-            ],
-        )
+        self.nav = ft.NavigationBar(on_change=self._nav_changed)
+
+    def apply_look(self):
+        """Language, direction and colours from the settings; called before every render."""
+        i18n.set_lang(self.store.get("lang"))
+        apply_palette(self.store.get_bool("dark_mode"))
+        p = self.page
+        p.rtl = i18n.is_rtl()
+        p.bgcolor = CREAM
+        p.theme_mode = ft.ThemeMode.DARK if DARK_ON else ft.ThemeMode.LIGHT
+        for f in (self.app_name_field, self.pass_field):
+            f.bgcolor, f.color = SURFACE, NAVY
+            f.text_align = ft.TextAlign.RIGHT if i18n.is_rtl() else ft.TextAlign.LEFT
+        self.app_name_field.hint_text = t("App name, e.g. Game or Video")
+        self.pass_field.hint_text = t("Passphrase (8+ characters)")
+        self.nav.bgcolor, self.nav.indicator_color = SURFACE, MINT
+        self.nav.destinations = [
+            ft.NavigationBarDestination(icon=ft.Icons.THERMOSTAT_OUTLINED, selected_icon=ft.Icons.THERMOSTAT, label=t("Home")),
+            ft.NavigationBarDestination(icon=ft.Icons.INSIGHTS_OUTLINED, selected_icon=ft.Icons.INSIGHTS, label=t("Log")),
+            ft.NavigationBarDestination(icon=ft.Icons.APPS_OUTLINED, selected_icon=ft.Icons.APPS, label=t("Apps")),
+            ft.NavigationBarDestination(icon=ft.Icons.SETTINGS_OUTLINED, selected_icon=ft.Icons.SETTINGS, label=t("Settings")),
+        ]
 
     # ---------- الإقلاع ----------
     def start(self):
         p = self.page
         p.title = "Harara"
-        p.bgcolor = CREAM
         p.padding = 0
-        p.theme = ft.Theme(color_scheme_seed=NAVY)
-        p.theme_mode = ft.ThemeMode.LIGHT
+        p.theme = ft.Theme(color_scheme_seed=LIGHT["NAVY"])
+        p.dark_theme = ft.Theme(color_scheme_seed=LIGHT["ORANGE"])
+        self.apply_look()
         if PLATFORM in ("windows", "desktop"):
             try:
                 p.window.width, p.window.height = 430, 860
@@ -140,8 +174,9 @@ class HararaApp:
     def render(self):
         builders = {"welcome": self.welcome_view, "home": self.home_view, "alert": self.alert_view,
                     "actions": self.actions_view, "log": self.log_view, "apps": self.apps_view,
-                    "settings": self.settings_view}
+                    "settings": self.settings_view, "privacy": self.privacy_view, "about": self.about_view}
         tabs = {"home": 0, "log": 1, "apps": 2, "settings": 3}
+        self.apply_look()
         if self.screen in tabs:
             self.nav.selected_index = tabs[self.screen]
             self.page.navigation_bar = self.nav
@@ -163,7 +198,15 @@ class HararaApp:
         alert_reading = self.m.tick()
         if alert_reading is not None:
             await self.send_alert(alert_reading)
-        elif self.screen in ("home", "alert", "actions"):
+            return
+        notice = self.m.charging_notice()
+        if notice is not None:
+            try:
+                await self.notifications.show(CHARGE_ID, title=notice[0], body=notice[1])
+            except Exception as ex:  # noqa: BLE001
+                print(f"notification error: {ex}")
+            self.toast(f"{notice[0]}: {notice[1]}")
+        if self.screen in ("home", "alert", "actions"):
             self.render()
 
     async def send_alert(self, r):
@@ -190,8 +233,8 @@ class HararaApp:
             if when <= now:
                 when += timedelta(days=7)
             await self.notifications.schedule(
-                WEEKLY_ID, when=when, title="Your weekly heat report",
-                body="Open Harara to see how hot your phone got this week.",
+                WEEKLY_ID, when=when, title=t("Your weekly heat report"),
+                body=t("Open Harara to see how hot your phone got this week."),
                 match_components=ftn.DateTimeComponents.DAY_OF_WEEK_AND_TIME)
         except Exception as ex:  # noqa: BLE001
             print(f"weekly report error: {ex}")
@@ -245,22 +288,22 @@ class HararaApp:
     # ---------- 1. الترحيب ----------
     def welcome_view(self):
         ios = PLATFORM == "ios"
-        bullets = [
-            "•  Live heat-level monitoring" if ios else "•  Live temperature monitoring",
-            "•  Alert on screen when it gets Hot" if ios else "•  Alert when it passes your safe limit",
-            "•  One-tap practical fixes",
-            "•  Honest: it measures heat, it does not fake “cooling”",
-        ]
+        bullets = ["•  " + t(b) for b in [
+            "Live heat-level monitoring" if ios else "Live temperature monitoring",
+            "Alert on screen when it gets Hot" if ios else "Alert when it passes your safe limit",
+            "One-tap practical fixes",
+            "Honest: it measures heat, it does not fake “cooling”",
+        ]]
         return [
             ft.Container(height=24),
             ft.Row([self.logo(110)], alignment=ft.MainAxisAlignment.CENTER),
-            ft.Row([txt("Harara", 36, W700)], alignment=ft.MainAxisAlignment.CENTER),
-            txt("Watch your phone… before it overheats", 17, color=GREY, text_align=ft.TextAlign.CENTER),
+            ft.Row([txt(t("Harara"), 36, W700)], alignment=ft.MainAxisAlignment.CENTER),
+            txt(t("Watch your phone… before it overheats"), 17, color=GREY, text_align=ft.TextAlign.CENTER),
             ft.Container(height=8),
             card(ft.Column([txt(b, 15, color=NAVY) for b in bullets], spacing=10), padding=18),
             ft.Container(height=8),
-            ft.Row([pill("Start monitoring", self.finish_onboarding, bg=ORANGE)]),
-            txt("Allow notifications when asked, so Harara can warn you.", 13, color=GREY,
+            ft.Row([pill(t("Start monitoring"), self.finish_onboarding, bg=ORANGE, fg=WHITE)]),
+            txt(t("Allow notifications when asked, so Harara can warn you."), 13, color=GREY,
                 text_align=ft.TextAlign.CENTER),
         ]
 
@@ -275,7 +318,7 @@ class HararaApp:
             ft.Container(width=size, height=size, alignment=ft.Alignment.CENTER, content=ft.Column(
                 [txt(m.temp_text, 48 if PLATFORM != "ios" else 40, W700),
                  txt(self.gauge_caption(), 14, color=GREY),
-                 ft.Container(content=txt(m.level_text, 14, W600, WHITE), bgcolor=color,
+                 ft.Container(content=txt(m.level_text, 14, W600, LEVEL_FG), bgcolor=color,
                               border_radius=14, padding=ft.Padding.symmetric(horizontal=12, vertical=3))],
                 alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=4)),
@@ -283,20 +326,20 @@ class HararaApp:
 
     def gauge_caption(self) -> str:
         if PLATFORM == "ios":
-            return "Heat level"
+            return t("Heat level")
         if PLATFORM == "windows":
-            return "Laptop temp" if self.m.last and self.m.last.temp_c is not None else "Not shared"
-        return "Battery temp"
+            return t("Laptop temp") if self.m.last and self.m.last.temp_c is not None else t("Not shared")
+        return t("Battery temp")
 
     def home_view(self):
         m = self.m
         return [
-            ft.Row([self.logo(36), txt("Home", 22, W700)], spacing=10),
+            ft.Row([self.logo(36), txt(t("Home"), 22, W700)], spacing=10),
             ft.Row([self.gauge()], alignment=ft.MainAxisAlignment.CENTER),
-            ft.Row([stat("Battery", m.battery_text), stat("Charger", m.charger_text),
+            ft.Row([stat(t("Battery"), m.battery_text), stat(t("Charger"), m.charger_text),
                     stat(m.change_label, m.change_text)], spacing=10),
             card(txt(m.tip_text, 15, color=ORANGE_TEXT), bgcolor=WARM_CARD, padding=16),
-            ft.Row([pill("See suggested actions", self.open_actions, bg=NAVY)]),
+            ft.Row([pill(t("See suggested actions"), self.open_actions)]),
         ]
 
     # ---------- 3. التنبيه ----------
@@ -309,16 +352,16 @@ class HararaApp:
             ft.Container(bgcolor=LEVEL_BG[m.level], border_radius=24, padding=22, content=ft.Column([
                 ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=color, size=40),
                 txt(m.alert_big, 64, W700, color),
-                txt("Alerts at: Hot or Critical" if ios else "Safe limit: " + m.limit_text, 15, color=GREY),
+                txt(t("Alerts at: Hot or Critical") if ios else t("Safe limit: {limit}", limit=m.limit_text), 15, color=GREY),
             ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4), alignment=ft.Alignment.CENTER),
             card(ft.Column([
-                ft.Row([txt("Harara · now", 12, color=GREY)]),
-                txt(m.alert_title or "Your phone is hot", 17, W700),
+                ft.Row([txt(t("Harara · now"), 12, color=GREY)]),
+                txt(m.alert_title or t("Your phone is hot"), 17, W700),
                 txt(m.alert_body, 14, color=GREY),
-                ft.Row([pill("See fixes", self.open_actions, bg=ORANGE, height=44),
-                        pill("Dismiss", self.dismiss_alert, outline=True, height=44)], spacing=10),
-            ], spacing=8), bgcolor=WHITE, padding=16, border=ft.Border.all(1, "#E2E6EC")),
-            txt("Tip: keep the phone out of direct sunlight", 14, color=GREY, text_align=ft.TextAlign.CENTER),
+                ft.Row([pill(t("See fixes"), self.open_actions, bg=ORANGE, fg=WHITE, height=44),
+                        pill(t("Dismiss"), self.dismiss_alert, outline=True, height=44)], spacing=10),
+            ], spacing=8), bgcolor=SURFACE, padding=16, border=ft.Border.all(1, BORDER)),
+            txt(t("Tip: keep the phone out of direct sunlight"), 14, color=GREY, text_align=ft.TextAlign.CENTER),
         ]
 
     # ---------- 4. الإجراءات المقترحة ----------
@@ -330,24 +373,33 @@ class HararaApp:
             kind = s.kind
             if kind == "toggle" and PLATFORM != "android":
                 kind = "tip"            # تغيير السطوع من التطبيق متاح على أندرويد فقط
-                s.title, s.detail = "Lower your brightness", "Swipe down for Control Center and dim the screen."
+                s.title, s.detail = ("Lower your brightness", "Press the brightness key (F5 on many laptops) or use Quick Settings."
+                                     ) if PLATFORM == "windows" else (
+                                     "Lower your brightness", "Swipe down for Control Center and dim the screen.")
+            if PLATFORM == "windows":
+                laptop = {"pause_games": ("Close heavy programs", "Games, video editing and many browser tabs make the laptop work hardest."),
+                          "shade": ("Keep the vents clear", "Use the laptop on a desk, not on a bed, blanket or your lap."),
+                          "unplug": ("Unplug the charger for a while", "Charging while hot adds heat.")}
+                if s.key in laptop:
+                    s.title, s.detail = laptop[s.key]
             if kind == "toggle":
                 trailing = ft.Switch(value=m.brightness_lowered, active_color=ORANGE,
                                      on_change=lambda e: self.toggle_brightness(e.control.value))
             elif kind == "button":
-                trailing = ft.FilledButton("Open" if s.key == "power_saver" else "View",
+                trailing = ft.FilledButton(t("Open") if s.key == "power_saver" else t("View"),
                                            on_click=lambda e, k=s.key: self.run_action(k),
-                                           style=ft.ButtonStyle(bgcolor=NAVY, color=WHITE))
+                                           style=ft.ButtonStyle(bgcolor=BTN, color=BTN_FG))
             else:
-                trailing = txt("Tip", 13, color=GREY)
+                trailing = txt(t("Tip"), 13, color=GREY)
+            title = t("Heavy apps ({n})", n=n_apps) if s.key == "heavy_apps" else t(s.title)
             rows.append(card(ft.Row([
-                ft.Column([txt(s.title, 16, W600), txt(s.detail, 13, color=GREY)], spacing=2, expand=True),
+                ft.Column([txt(title, 16, W600), txt(t(s.detail), 13, color=GREY)], spacing=2, expand=True),
                 trailing], vertical_alignment=ft.CrossAxisAlignment.CENTER)))
         return [
-            self.header("Suggested Actions"),
+            self.header(t("Suggested Actions")),
             *rows,
             card(ft.Column([
-                txt("Now", 13, color=GREY),
+                txt(t("Now"), 13, color=GREY),
                 txt(m.temp_text, 34, W700, LEVEL_COLOR[m.level]),
                 txt(m.after_text(), 14, color=GREY)], spacing=2), bgcolor=MINT, padding=18),
         ]
@@ -359,7 +411,7 @@ class HararaApp:
         now = time.time()
         if self.log_week:
             since, step, n = now - 7 * 86400, 86400, 7
-            labels = [datetime.fromtimestamp(since + i * step + step).strftime("%a") for i in (0, 3, 6)]
+            labels = [t(datetime.fromtimestamp(since + i * step + step).strftime("%a")) for i in (0, 3, 6)]
         else:
             since, step, n = now - 86400, 7200, 12
             labels = [clock_label(since + i * step) for i in (0, 4, 8, 11)]
@@ -368,28 +420,28 @@ class HararaApp:
             values = [None if lv is None else LEVEL_ORDER.index(lv) + 1
                       for lv in store.level_buckets(since, step, n)]
             st = store.level_stats(since)
-            stats = [("Hottest level", LEVEL_LABEL[st["peak"]] if st["peak"] else "--"),
-                     ("Time hot", "--" if st["hot_share"] is None else f"{st['hot_share'] * 100:.0f}%"),
-                     ("Alerts", str(st["alerts"]))]
+            stats = [(t("Hottest level"), level_label(st["peak"]) if st["peak"] else "--"),
+                     (t("Time hot"), "--" if st["hot_share"] is None else f"{st['hot_share'] * 100:.0f}%"),
+                     (t("Alerts"), str(st["alerts"]))]
             if st["hottest"]:
                 ts, level, charging = st["hottest"]
-                hot_when = f"{clock_label(ts, True)} · {'while charging' if charging else 'on battery'}"
-                hot_val = LEVEL_LABEL[level]
+                hot_when = f"{clock_label(ts, True)} · {t('while charging') if charging else t('on battery')}"
+                hot_val = level_label(level)
             else:
-                hot_when, hot_val = "No data yet", ""
+                hot_when, hot_val = t("No data yet"), ""
         else:
             lo, hi, limit = (30, 100, LAPTOP_HOT_FROM) if PLATFORM == "windows" else (25, 50, m.policy.limit_c)
             values = store.buckets(since, step, n)
             st = store.stats(since)
-            stats = [("Peak", format_temp(st["peak"], m.unit, False) if st["peak"] else "--"),
-                     ("Average", format_temp(st["avg"], m.unit, False) if st["avg"] else "--"),
-                     ("Alerts", str(st["alerts"]))]
+            stats = [(t("Peak"), format_temp(st["peak"], m.unit, False) if st["peak"] else "--"),
+                     (t("Average"), format_temp(st["avg"], m.unit, False) if st["avg"] else "--"),
+                     (t("Alerts"), str(st["alerts"]))]
             if st["hottest"]:
                 ts, temp, charging = st["hottest"]
-                hot_when = f"{clock_label(ts, True)} · {'while charging' if charging else 'on battery'}"
+                hot_when = f"{clock_label(ts, True)} · {t('while charging') if charging else t('on battery')}"
                 hot_val = format_temp(temp, m.unit, False)
             else:
-                hot_when, hot_val = "No data yet", ""
+                hot_when, hot_val = t("No data yet"), ""
         return values, lo, hi, limit, labels, stats, hot_when, hot_val
 
     def bar_chart(self, values, lo, hi, limit, height=150):
@@ -421,23 +473,36 @@ class HararaApp:
         def tab(label, week):
             on = self.log_week == week
             return ft.Container(
-                content=txt(label, 15, W600, WHITE if on else NAVY, text_align=ft.TextAlign.CENTER),
-                bgcolor=NAVY if on else CARD, border_radius=20, padding=ft.Padding.symmetric(vertical=8),
+                content=txt(label, 15, W600, BTN_FG if on else NAVY, text_align=ft.TextAlign.CENTER),
+                bgcolor=BTN if on else CARD, border_radius=20, padding=ft.Padding.symmetric(vertical=8),
                 expand=True, on_click=lambda e: self.set_log_range(week))
 
         return [
-            txt("Heat Log" if ios else "Temperature Log", 22, W700),
-            ft.Row([tab("Today", False), tab("Week", True)], spacing=8),
+            txt(t("Heat Log") if ios else t("Temperature Log"), 22, W700),
+            ft.Row([tab(t("Today"), False), tab(t("Week"), True)], spacing=8),
             card(ft.Column([
                 self.bar_chart(values, lo, hi, limit),
                 ft.Row([txt(l, 12, color=GREY) for l in labels], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-            ], spacing=6), bgcolor=WHITE, padding=16, border=ft.Border.all(1, "#E2E6EC")),
+            ], spacing=6), bgcolor=SURFACE, padding=16, border=ft.Border.all(1, BORDER)),
             ft.Row([stat(label, value) for label, value in stats], spacing=10),
             card(ft.Row([
-                ft.Column([txt("Hottest moment", 13, color=GREY), txt(hot_when, 15, W600)], spacing=2, expand=True),
+                ft.Column([txt(t("Hottest moment"), 13, color=GREY), txt(hot_when, 15, W600)], spacing=2, expand=True),
                 txt(hot_val, 26, W700, ORANGE_TEXT)], vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 bgcolor=WARM_CARD),
+            self.tips_card(),
         ]
+
+    def tips_card(self):
+        """نصائح حسب الاستخدام: من سجل المستخدم نفسه في آخر 7 أيام."""
+        rows = []
+        for title, detail in self.m.usage_tips():
+            rows.append(ft.Row([
+                ft.Icon(ft.Icons.LIGHTBULB_OUTLINE, color=TEAL, size=20),
+                ft.Column([txt(title, 15, W600), txt(detail, 13, color=GREY)], spacing=2, expand=True),
+            ], vertical_alignment=ft.CrossAxisAlignment.START, spacing=10))
+        return card(ft.Column([txt(t("Tips for you"), 17, W700),
+                               txt(t("From your own readings in the last 7 days."), 12, color=GREY),
+                               *rows], spacing=10), bgcolor=MINT, padding=16)
 
     # ---------- 6. التطبيقات ----------
     def toggle_session(self, e=None):
@@ -453,15 +518,15 @@ class HararaApp:
     # ---------- نافذة السماح بالتتبع ----------
     def tracking_text(self) -> str:
         if PLATFORM == "windows":
-            return ("Harara will record the laptop's heat and battery while you track a program you name. "
-                    "Windows does not let Harara see other programs, so you start and stop each session "
-                    "yourself. Everything stays on this laptop.")
+            return t("Harara will record the laptop's heat and battery while you track a program you name. "
+                     "Windows does not let Harara see other programs, so you start and stop each session "
+                     "yourself. Everything stays on this laptop.")
         if PLATFORM == "ios":
-            return ("Harara will record the heat level and battery while you track an app you name. "
-                    "iPhone does not let Harara see other apps, so you start and stop each session "
-                    "yourself. Everything stays on this phone.")
-        return ("Harara will read which apps were on screen in the last hour (Android “Usage access”) "
-                "and record heat and battery during sessions you start. Everything stays on this phone.")
+            return t("Harara will record the heat level and battery while you track an app you name. "
+                     "iPhone does not let Harara see other apps, so you start and stop each session "
+                     "yourself. Everything stays on this phone.")
+        return t("Harara will read which apps were on screen in the last hour (Android “Usage access”) "
+                 "and record heat and battery during sessions you start. Everything stays on this phone.")
 
     def ask_tracking(self, start_after=False):
         if self._consent_open:
@@ -477,19 +542,19 @@ class HararaApp:
 
         self.page.show_dialog(ft.AlertDialog(
             modal=True,
-            bgcolor=WHITE,
-            title=txt("Allow Harara to track app sessions?", 18, W700),
+            bgcolor=SURFACE,
+            title=txt(t("Allow Harara to track app sessions?"), 18, W700),
             content=txt(self.tracking_text(), 14, color=GREY),
-            actions=[ft.TextButton("Not now", on_click=answer(False)),
-                     ft.FilledButton("Allow", on_click=answer(True),
-                                     style=ft.ButtonStyle(bgcolor=NAVY, color=WHITE))],
+            actions=[ft.TextButton(t("Not now"), on_click=answer(False)),
+                     ft.FilledButton(t("Allow"), on_click=answer(True),
+                                     style=ft.ButtonStyle(bgcolor=BTN, color=BTN_FG))],
             actions_alignment=ft.MainAxisAlignment.END,
         ))
 
     def answer_tracking(self, allowed: bool, start_after: bool = False):
         self.m.set_setting("tracking_allowed", allowed)
         if not allowed:
-            self.session_message = "Tracking is off. You can turn it on in Settings."
+            self.session_message = t("Tracking is off. You can turn it on in Settings.")
             self.render()
             return
         if PLATFORM == "android" and usage.top_apps() == []:
@@ -497,7 +562,7 @@ class HararaApp:
         if start_after:
             self.toggle_session()
         else:
-            self.session_message = "Tracking allowed."
+            self.session_message = t("Tracking allowed.")
             self.render()
 
     def apps_view(self):
@@ -508,42 +573,42 @@ class HararaApp:
         apps = usage.top_apps()
         rows = []
         if apps is None and PLATFORM == "windows":
-            note = ("Windows does not tell apps how other programs use power. "
-                    "Open Task Manager › Processes to see which programs work hardest.")
+            note = t("Windows does not tell apps how other programs use power. "
+                     "Open Task Manager › Processes to see which programs work hardest.")
         elif apps is None:
-            note = ("iPhone does not let apps see how other apps use power. "
-                    "Open Settings › Battery to see the list.")
+            note = t("iPhone does not let apps see how other apps use power. "
+                     "Open Settings › Battery to see the list.")
         elif not apps:
-            note = "Allow “Usage access” for Harara to see which apps you used most."
+            note = t("Allow “Usage access” for Harara to see which apps you used most.")
         else:
-            note = "Screen time in the last hour"
+            note = t("Screen time in the last hour")
             colors = [ORANGE, "#B45309", "#6B7F95", "#6B7F95"]
             for i, a in enumerate(apps):
                 rows.append(card(ft.Column([
-                    ft.Row([txt(a.name, 15, W600, expand=True), txt(f"{a.minutes:.0f} min", 14, color=GREY)]),
+                    ft.Row([txt(a.name, 15, W600, expand=True), txt(t("{n} min", n=f"{a.minutes:.0f}"), 14, color=GREY)]),
                     ft.ProgressBar(value=a.share, color=colors[min(i, 3)], bgcolor=TRACK, bar_height=8,
                                    border_radius=4)], spacing=6), padding=12))
         active = self.store.active_session()
         if self.session_message:
             status = self.session_message
         elif active:
-            status = f"Running: {active[1]} since {clock_label(active[2], True)}"
+            status = t("Running: {app} since {time}", app=active[1], time=clock_label(active[2], True))
         else:
-            status = "Not running."
+            status = t("Not running.")
         sessions = [card(ft.Column([txt(t, 15, W600), txt(d, 13, color=GREY)], spacing=2), padding=12)
                     for t, d in m.session_lines(6)]
         return [
-            txt("Power-Hungry Apps", 22, W700),
+            txt(t("Power-Hungry Apps"), 22, W700),
             txt(note, 14, color=GREY),
             *rows,
-            txt("Track an app", 17, W700),
-            txt("Start, use the app, then stop. Harara records heat and battery during it.", 13, color=GREY),
+            txt(t("Track an app"), 17, W700),
+            txt(t("Start, use the app, then stop. Harara records heat and battery during it."), 13, color=GREY),
             self.app_name_field,
-            ft.Row([pill("Stop session" if active else "Start session", self.toggle_session, bg=NAVY, height=46)]),
+            ft.Row([pill(t("Stop session") if active else t("Start session"), self.toggle_session, height=46)]),
             txt(status, 13, color=GREY),
             *sessions,
-            ft.Row([pill("Open iPhone Settings" if ios else "Open Task Manager" if PLATFORM == "windows"
-                         else "Manage apps in Settings", self.manage_apps,
+            ft.Row([pill(t("Open iPhone Settings") if ios else t("Open Task Manager") if PLATFORM == "windows"
+                         else t("Manage apps in Settings"), self.manage_apps,
                          outline=True, height=46)]),
         ]
 
@@ -556,8 +621,8 @@ class HararaApp:
             def changed(e):
                 m.set_setting(key, e.control.value)
                 if on_change:
-                    self.page.run_task(on_change)
-            return ft.Row([txt(title, 16, expand=True),
+                    on_change()
+            return ft.Row([txt(t(title), 16, expand=True),
                            ft.Switch(value=s.get_bool(key), active_color=ORANGE, on_change=changed)])
 
         limit_label = txt(m.limit_text, 20, W700, ORANGE_TEXT)
@@ -571,13 +636,31 @@ class HararaApp:
         items = []
         if not ios and PLATFORM != "windows":
             items.append(card(ft.Column([
-                ft.Row([txt("Alert limit", 16, W600, expand=True), limit_label]),
+                ft.Row([txt(t("Alert limit"), 16, W600, expand=True), limit_label]),
                 ft.Slider(min=35, max=48, divisions=13, value=s.get_float("limit_c"),
                           active_color=ORANGE, on_change=slide)], spacing=0)))
+        def look_changed():
+            self.m.update_texts()
+            self.render()
+
+        def lang_changed(e):
+            s.set("lang", "en" if "en" in e.control.selected else "ar")
+            look_changed()
+
+        items.append(card(ft.Column([
+            ft.Row([txt(t("Language"), 16, expand=True),
+                    ft.SegmentedButton(selected=[i18n.lang()], allow_empty_selection=False, on_change=lang_changed,
+                                       segments=[ft.Segment(value="ar", label=ft.Text("العربية")),
+                                                 ft.Segment(value="en", label=ft.Text("English"))])]),
+            switch_row("Dark mode", "dark_mode", look_changed),
+        ], spacing=6)))
         items.append(card(ft.Column([
             *([switch_row("Auto-lower brightness when hot", "auto_brightness")] if PLATFORM == "android" else []),
             switch_row("Alert while charging", "alert_while_charging"),
-            switch_row("Weekly report", "weekly_report", self.schedule_weekly),
+            switch_row("Safe charging mode", "safe_charging", look_changed),
+            txt(t("Reminds you to unplug at 80% and warns early when the device is warm on the charger."),
+                12, color=GREY),
+            switch_row("Weekly report", "weekly_report", lambda: self.page.run_task(self.schedule_weekly)),
             switch_row("Track app sessions", "tracking_allowed"),
         ], spacing=6)))
         if not ios:
@@ -585,47 +668,126 @@ class HararaApp:
                 m.set_unit("F" if "F" in e.control.selected else "C")
                 self.render()
             items.append(card(ft.Row([
-                txt("Unit", 16, expand=True),
+                txt(t("Unit"), 16, expand=True),
                 ft.SegmentedButton(selected=[m.unit], allow_empty_selection=False, on_change=unit_changed,
                                    segments=[ft.Segment(value="C", label=ft.Text("°C")),
                                              ft.Segment(value="F", label=ft.Text("°F"))])])))
 
-        status = txt(m.backup_status, 13, color=GREY)
+        status = txt(m.backup_status or t("Readings are compressed, checked with CRC-32 and encrypted with your passphrase."),
+                     13, color=GREY)
 
         def export(e):
             status.value = m.export_backup(self.pass_field.value or "")
             status.update()
 
         items.append(card(ft.Column([
-            txt("Encrypted backup (AES-256)", 16, W600),
+            txt(t("Encrypted backup (AES-256)"), 16, W600),
             self.pass_field,
-            ft.Row([pill("Export", export, bg=NAVY, height=44)]),
+            ft.Row([pill(t("Export"), export, height=44)]),
             status], spacing=8)))
-        note = ((f"On a laptop Harara reads the temperature Windows shares (when it does) and alerts from "
-                 f"{LAPTOP_HOT_FROM:.0f}°C, because laptops run hotter than phone batteries. Harara checks "
-                 "while it is open.") if PLATFORM == "windows" else
-                "On iPhone, Apple only shares a heat level (Normal, Warm, Hot, Critical), not a temperature, "
-                "so there is no °C limit to set: Harara alerts at Hot or Critical. iPhone also pauses Harara "
-                "when you leave it, so checks and alerts happen while the app is open."
+        note = (t("On a laptop Harara reads the temperature Windows shares (when it does) and alerts from "
+                  "{hot}°C, because laptops run hotter than phone batteries. Harara checks while it is open.",
+                  hot=f"{LAPTOP_HOT_FROM:.0f}") if PLATFORM == "windows" else
+                t("On iPhone, Apple only shares a heat level (Normal, Warm, Hot, Critical), not a temperature, "
+                  "so there is no °C limit to set: Harara alerts at Hot or Critical. iPhone also pauses Harara "
+                  "when you leave it, so checks and alerts happen while the app is open.")
                 if ios else
-                "Harara checks and alerts while the app is open. When you leave the app, the phone may pause it, "
-                "so keep Harara open while you game or charge. On iPhone, Apple only shares a heat level "
-                "(Normal, Warm, Hot, Critical), so alerts use that level instead of a number.")
+                t("Harara checks and alerts while the app is open. When you leave the app, the phone may pause it, "
+                  "so keep Harara open while you game or charge. On iPhone, Apple only shares a heat level "
+                  "(Normal, Warm, Hot, Critical), so alerts use that level instead of a number."))
         if ios:
             items.append(self.shortcuts_card())
-        return [txt("Settings", 22, W700), *items, txt(note, 12, color=GREY)]
+        def link(icon, title, screen):
+            return card(ft.Row([ft.Icon(icon, color=TEAL), txt(t(title), 16, W600, expand=True),
+                                ft.Icon(ft.Icons.CHEVRON_RIGHT, color=GREY)]),
+                        on_click=lambda e: self.go(screen), padding=14)
+        items.append(link(ft.Icons.PRIVACY_TIP_OUTLINED, "Privacy and your data", "privacy"))
+        items.append(link(ft.Icons.INFO_OUTLINE, "About and licences", "about"))
+        return [txt(t("Settings"), 22, W700), *items, txt(note, 12, color=GREY)]
+
+    # ---------- 8. الخصوصية وبياناتك (TM260 المحاضرة 4) ----------
+    def privacy_view(self):
+        c = self.store.data_counts()
+        since = (datetime.fromtimestamp(c["since"]).strftime("%Y-%m-%d") if c["since"] else "--")
+        rows = [
+            ("Readings", c["readings"], "Time, temperature or heat level, battery and charger. Kept 30 days."),
+            ("Alerts", c["alerts"], "Alerts Harara sent. Kept 30 days."),
+            ("App sessions", c["sessions"], "Names you typed and their heat and battery. Kept 30 days."),
+        ]
+        cards = [card(ft.Row([
+            ft.Column([txt(t(name), 16, W600), txt(t(why), 13, color=GREY)], spacing=2, expand=True),
+            txt(f"{n:,}", 20, W700, ORANGE_TEXT)], vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            for name, n, why in rows]
+        tracking = t("On") if self.store.get_bool("tracking_allowed") else t("Off")
+        return [
+            self.header(t("Privacy and your data"), back_to="settings"),
+            txt(t("Everything stays on this device. Harara has no account and no server, and sends your readings nowhere."),
+                15),
+            *cards,
+            card(ft.Column([
+                txt(t("Never stored"), 16, W600),
+                txt(t("Your name, phone number, location, contacts, photos or advertising ID."), 13, color=GREY),
+                txt(t("App-session tracking: {state}", state=tracking), 13, color=GREY),
+                txt(t("Oldest reading: {date}", date=since), 13, color=GREY),
+            ], spacing=4), bgcolor=MINT),
+            ft.Row([pill(t("Delete all my data"), self.ask_delete, bg=LEVEL_COLOR["critical"], fg=WHITE, height=48)]),
+            txt(t("Deletes readings, alerts and sessions now. Your settings stay."), 12, color=GREY,
+                text_align=ft.TextAlign.CENTER),
+        ]
+
+    def ask_delete(self, e=None):
+        def answer(yes):
+            def handler(ev):
+                self.page.pop_dialog()
+                if yes:
+                    self.store.delete_all_data()
+                    self.m.window = RollingWindow(span_s=600)
+                    self.toast(t("All your data was deleted."))
+                self.render()
+            return handler
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=SURFACE,
+            title=txt(t("Delete all your data?"), 18, W700),
+            content=txt(t("This erases every reading, alert and session on this device. It cannot be undone."), 14, color=GREY),
+            actions=[ft.TextButton(t("Cancel"), on_click=answer(False)),
+                     ft.FilledButton(t("Delete"), on_click=answer(True),
+                                     style=ft.ButtonStyle(bgcolor=LEVEL_COLOR["critical"], color=WHITE))],
+            actions_alignment=ft.MainAxisAlignment.END))
+
+    # ---------- 9. عن حرارة والتراخيص (TM260 المحاضرتان 5 و6) ----------
+    def about_view(self):
+        return [
+            self.header(t("About and licences"), back_to="settings"),
+            ft.Row([self.logo(64), ft.Column([txt(t("Harara"), 22, W700),
+                                               txt(t("Version {v}", v=APP_VERSION), 13, color=GREY)], spacing=2)],
+                   spacing=12),
+            card(ft.Column([
+                txt(t("Our promise"), 16, W600),
+                txt(t("Harara shows only what your device really measures. It never claims to cool your device, "
+                      "and it says so when a reading is not available."), 13, color=GREY)], spacing=4)),
+            card(ft.Column([
+                txt(t("Not a safety device"), 16, W600, ORANGE_TEXT),
+                txt(t("Harara helps you notice heat. It is not a safety device and comes with no warranty. "
+                      "If your device is very hot, swollen or smells of burning, stop using it and contact the maker."),
+                    13, color=ORANGE_TEXT)], spacing=4), bgcolor=WARM_CARD),
+            txt(t("Open-source licences"), 17, W700),
+            txt(t("Harara is built with these open-source parts. Thank you to their authors."), 13, color=GREY),
+            *[card(ft.Row([ft.Column([txt(name, 15, W600), txt(lic, 13, color=GREY)], spacing=2, expand=True)]),
+                   padding=12) for name, lic in LICENCES],
+            txt(t("Student project, Arab Open University."), 12, color=GREY, text_align=ft.TextAlign.CENTER),
+        ]
 
     def shortcuts_card(self):
         """iPhone: Apple's Shortcuts app can open Harara at the moments phones heat up."""
-        steps = [
+        steps = [t(x) for x in [
             "Open the Shortcuts app › Automation › +.",
             "Choose Charger › Is Connected (or Battery Level › Falls Below 20%).",
             "Choose Run Immediately, then add the action Open App › Harara.",
-        ]
+        ]]
         return card(ft.Column([
-            txt("Open Harara automatically", 16, W600),
-            txt("iPhone pauses Harara when you leave it. A Shortcuts automation can open it "
-                "for you when you plug in the charger, when the phone often gets hot.", 13, color=GREY),
+            txt(t("Open Harara automatically"), 16, W600),
+            txt(t("iPhone pauses Harara when you leave it. A Shortcuts automation can open it "
+                  "for you when you plug in the charger, when the phone often gets hot."), 13, color=GREY),
             *[ft.Row([txt(f"{i}.", 13, W600, width=18), txt(step, 13, expand=True)],
                      vertical_alignment=ft.CrossAxisAlignment.START)
               for i, step in enumerate(steps, 1)],
