@@ -25,7 +25,9 @@ class FakeLaptop:
 
 
 def make(tmp_path, temp_c):
-    m = Monitor(Store(":memory:"), FakeLaptop(temp_c), "windows", str(tmp_path))
+    store = Store(":memory:")
+    store.set("lang", "en")
+    m = Monitor(store, FakeLaptop(temp_c), "windows", str(tmp_path))
     app_main.PLATFORM = "windows"
     return app_main.HararaApp(FakePage(), m, FakeNotes()), m
 
@@ -81,3 +83,13 @@ def test_windows_sensor_turns_off_after_failed_read(monkeypatch):
     monkeypatch.setattr(sensors.subprocess, "run", boom)
     assert s._temperature() is None and s.temp_supported is False
     assert s._temperature() is None                     # no second PowerShell call
+
+
+def test_laptop_actions_use_laptop_words(tmp_path):
+    app, m = make(tmp_path, None)
+    m.tick()
+    app.screen = "actions"
+    app.render()
+    text = str([c for c in app.body.controls])
+    assert "Control Center" not in text and "parked car" not in text
+    assert "does not share" in m.after_text()

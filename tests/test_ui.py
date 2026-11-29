@@ -47,6 +47,7 @@ class FakeNotes:
 
 def make(tmp_path, platform):
     store = Store(":memory:")
+    store.set("lang", "en")           # the older tests read English text
     m = Monitor(store, SimulatedSensor(start_c=44, seed=1), platform, str(tmp_path))
     app_main.PLATFORM = platform
     notes = FakeNotes()
