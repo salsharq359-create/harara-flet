@@ -1,0 +1,226 @@
+"""Interface language: Arabic (right to left) or English.
+
+The code is written with English text; t() returns the Arabic version when the
+language is Arabic. Text with values uses {names}: t("Battery at {pct}%", pct=80).
+A text with no Arabic entry stays in English, so a missing line never breaks a screen.
+"""
+from .rules import LEVEL_LABEL
+
+_lang = "en"
+
+
+def set_lang(code: str) -> None:
+    global _lang
+    _lang = "ar" if code == "ar" else "en"
+
+
+def lang() -> str:
+    return _lang
+
+
+def is_rtl() -> bool:
+    return _lang == "ar"
+
+
+def t(text: str, **values) -> str:
+    out = AR.get(text, text) if _lang == "ar" else text
+    return out.format(**values) if values else out
+
+
+def ltr(text: str) -> str:
+    """Keep a signed number such as "+2°" or "-12%/h" in its order inside Arabic text."""
+    return "\u200e" + text if _lang == "ar" else text
+
+
+def level_label(level: str) -> str:
+    return t(LEVEL_LABEL[level])
+
+
+AR = {
+    # levels and short words
+    "Normal": "طبيعي", "Warm": "دافئ", "Hot": "حار", "Critical": "حرج", "Unknown": "غير معروف",
+    "Harara": "حرارة", "Home": "الرئيسية", "Log": "السجل", "Apps": "التطبيقات", "Settings": "الإعدادات",
+    "Battery": "البطارية", "Charger": "الشاحن", "Plugged": "متصل", "Tip": "نصيحة", "Open": "فتح",
+    "View": "عرض", "Now": "الآن", "Today": "اليوم", "Week": "الأسبوع", "Peak": "الأعلى",
+    "Average": "المتوسط", "Alerts": "التنبيهات", "Unit": "وحدة القياس", "Export": "تصدير",
+    "Allow": "السماح", "Not now": "ليس الآن", "Dismiss": "تجاهل", "See fixes": "عرض الحلول",
+    "Language": "اللغة", "laptop": "اللابتوب", "phone": "الجوال",
+    "Mon": "الإثنين", "Tue": "الثلاثاء", "Wed": "الأربعاء", "Thu": "الخميس", "Fri": "الجمعة",
+    "Sat": "السبت", "Sun": "الأحد",
+    "{n} min": "{n} د", "am": "ص", "pm": "م", "{h} am": "{h} صباحاً", "{h} pm": "{h} مساءً",
+
+    # welcome
+    "Watch your phone… before it overheats": "راقب جوالك… قبل ما يسخن",
+    "Live heat-level monitoring": "مراقبة مستوى الحرارة لحظياً",
+    "Live temperature monitoring": "مراقبة الحرارة لحظياً",
+    "Alert on screen when it gets Hot": "تنبيه على الشاشة لما يصير حار",
+    "Alert when it passes your safe limit": "تنبيه عند تجاوز الحد الآمن",
+    "One-tap practical fixes": "حلول عملية بضغطة",
+    "Honest: it measures heat, it does not fake “cooling”": "صادق: يقيس الحرارة، وما يدّعي «التبريد»",
+    "Start monitoring": "ابدأ المراقبة",
+    "Allow notifications when asked, so Harara can warn you.": "اسمح بالإشعارات لما تنطلب، عشان حرارة ينبهك.",
+
+    # home
+    "Heat level": "مستوى الحرارة", "Battery temp": "حرارة البطارية", "Laptop temp": "حرارة اللابتوب",
+    "Not shared": "غير متاحة", "Hottest (1h)": "الأعلى (ساعة)", "Last hour": "آخر ساعة",
+    "See suggested actions": "عرض الإجراءات المقترحة",
+    "All good. Harara checks every 30 seconds while it is open.": "كل شي تمام. حرارة يفحص كل 30 ثانية وهو مفتوح.",
+    "Heating fast: +{rise}° in 10 min. {action} before it reaches {limit}.":
+        "يسخن بسرعة: +{rise}° خلال 10 دقائق. {action} قبل ما يوصل {limit}.",
+    "Safe charging is on: Harara reminds you to unplug at {pct}%.":
+        "الشحن الآمن مفعّل: حرارة يذكرك تفصل الشاحن عند {pct}%.",
+    "This laptop does not share its temperature with apps, so Harara shows battery and charger only. Running Harara as administrator may help.":
+        "هذا اللابتوب ما يشارك حرارته مع البرامج، فحرارة يعرض البطارية والشاحن فقط. تشغيل حرارة كمسؤول (Administrator) ممكن يساعد.",
+
+    # alert
+    "Alerts at: Hot or Critical": "ينبه عند: حار أو حرج", "Safe limit: {limit}": "الحد الآمن: {limit}",
+    "Harara · now": "حرارة · الآن", "Your phone is hot": "جوالك حار",
+    "Tip: keep the phone out of direct sunlight": "نصيحة: أبعد الجوال عن أشعة الشمس المباشرة",
+    "Your phone is hot: {temp}": "جوالك حار: {temp}", "Your laptop is hot: {temp}": "اللابتوب حار: {temp}",
+    "Above the safe limit ({limit}). Open Harara for suggested actions.":
+        "فوق الحد الآمن ({limit}). افتح حرارة لعرض الإجراءات المقترحة.",
+    "Heat level {level} (hot from {hot}°C). Close heavy programs and keep the vents clear.":
+        "مستوى الحرارة {level} (حار من {hot}°م). سكّر البرامج الثقيلة وخلّ فتحات التهوية مفتوحة.",
+    "Heat level: {level}": "مستوى الحرارة: {level}",
+    "Your iPhone is running hot. Open Harara for suggested actions.": "الأيفون حار. افتح حرارة لعرض الإجراءات المقترحة.",
+
+    # suggested actions
+    "Suggested Actions": "الإجراءات المقترحة", "Heavy apps ({n})": "التطبيقات الثقيلة ({n})",
+    "Unplug the charger": "افصل الشاحن", "Charging while hot is the biggest heat source.": "الشحن والجوال حار أكبر مصدر للحرارة.",
+    "Lower brightness to 40%": "خفّض السطوع إلى 40%", "Brightness lowered to 40%": "تم خفض السطوع إلى 40%",
+    "The screen is one of the main heat sources.": "الشاشة من أكبر مصادر الحرارة.",
+    "Power saving mode": "وضع توفير الطاقة", "Limits background work and CPU speed.": "يقلل العمل في الخلفية وسرعة المعالج.",
+    "See which apps you used most in the last hour.": "شوف التطبيقات اللي استخدمتها أكثر في آخر ساعة.",
+    "Pause games for now": "أوقف الألعاب مؤقتاً", "Games and long video recording heat the phone fast.": "الألعاب وتصوير الفيديو الطويل يسخنون الجوال بسرعة.",
+    "Keep the phone out of direct sunlight": "أبعد الجوال عن أشعة الشمس", "Especially inside a parked car.": "خصوصاً داخل السيارة الواقفة.",
+    "Lower your brightness": "خفّض السطوع", "Swipe down for Control Center and dim the screen.": "اسحب من فوق لمركز التحكم وخفّض إضاءة الشاشة.",
+    "Press the brightness key (F5 on many laptops) or use Quick Settings.": "اضغط زر السطوع (F5 في أغلب اللابتوبات) أو استخدم الإعدادات السريعة.",
+    "Close heavy programs": "سكّر البرامج الثقيلة",
+    "Games, video editing and many browser tabs make the laptop work hardest.": "الألعاب ومونتاج الفيديو وكثرة تبويبات المتصفح تتعب اللابتوب أكثر شي.",
+    "Keep the vents clear": "خلّ فتحات التهوية مفتوحة", "Use the laptop on a desk, not on a bed, blanket or your lap.": "استخدم اللابتوب على مكتب، مو على السرير أو البطانية أو حضنك.",
+    "Unplug the charger for a while": "افصل الشاحن شوي", "Charging while hot adds heat.": "الشحن وهو حار يزيد الحرارة.",
+    "Started at {start}, now {now}": "بدأ عند {start}، والحين {now}",
+    "Apply the actions and watch the temperature drop here.": "طبّق الإجراءات وتابع نزول الحرارة هنا.",
+    "Apply the actions and watch the heat level here.": "طبّق الإجراءات وتابع مستوى الحرارة هنا.",
+    "This laptop does not share its temperature, so Harara cannot show the change here.": "هذا اللابتوب ما يشارك حرارته، فحرارة ما يقدر يعرض التغيير هنا.",
+
+    # log
+    "Heat Log": "سجل الحرارة", "Temperature Log": "سجل الحرارة", "Hottest level": "أعلى مستوى",
+    "Time hot": "وقت السخونة", "No data yet": "ما فيه بيانات للحين", "Hottest moment": "أعلى وقت سخونة",
+    "while charging": "أثناء الشحن", "on battery": "على البطارية",
+    "Tips for you": "نصائح لك", "From your own readings in the last 7 days.": "من قراءاتك أنت في آخر 7 أيام.",
+    "Tips are on the way": "النصائح جاية",
+    "Harara needs a few days of readings to learn your habits ({count} of {need} so far).":
+        "حرارة يحتاج قراءات كم يوم عشان يتعلم عاداتك ({count} من {need} للحين).",
+    "Most heat comes while charging": "أغلب السخونة وقت الشحن",
+    "{pct}% of your warm moments were on the charger. Charge out of the sun, without a case, and avoid gaming while charging.":
+        "{pct}% من أوقات السخونة كانت على الشاحن. اشحن بعيد عن الشمس وبدون كفر، وتجنب اللعب وقت الشحن.",
+    "Your hot hour: around {hour}": "ساعة السخونة عندك: حوالي {hour}",
+    "Your {device} is most often warm at this time. Plan heavy use and charging for cooler hours.":
+        "{device} يسخن أكثر في هذا الوقت. خلّ الاستخدام الثقيل والشحن لأوقات أبرد.",
+    "Long time at 100%": "وقت طويل على 100%",
+    "{pct}% of your charging time was at 100%. Unplug sooner; safe charging mode reminds you at 80%.":
+        "{pct}% من وقت الشحن كان على 100%. افصل الشاحن أبكر، ووضع الشحن الآمن يذكرك عند 80%.",
+    "You charge at night": "تشحن بالليل",
+    "Most of your charging happens after midnight. Turn on Optimized Charging so the battery waits at 80%.":
+        "أغلب شحنك بعد نص الليل. فعّل «الشحن المحسّن» عشان البطارية توقف عند 80% لين تحتاجها.",
+    "{app} heats your {device} most": "{app} يسخّن {device} أكثر شي",
+    "Up to +{rise}° in one session. Take breaks and lower the brightness while using it.":
+        "لين +{rise}° في جلسة وحدة. خذ استراحات وخفّض السطوع وأنت تستخدمه.",
+    "{app} drains the battery fastest": "{app} يستهلك البطارية أسرع شي",
+    "About {rate}% per hour. Lower the brightness and close it fully when you finish.":
+        "حوالي {rate}% بالساعة. خفّض السطوع وسكّره تماماً لما تخلص.",
+    "Healthy habits": "عاداتك صحية", "No heat pattern stands out this week. Keep it up.": "ما فيه نمط سخونة واضح هالأسبوع. استمر.",
+
+    # apps and sessions
+    "Power-Hungry Apps": "التطبيقات المستهلكة", "Track an app": "تتبع تطبيق",
+    "Start, use the app, then stop. Harara records heat and battery during it.":
+        "ابدأ، استخدم التطبيق، وبعدين أوقف. حرارة يسجل الحرارة والبطارية خلالها.",
+    "App name, e.g. Game or Video": "اسم التطبيق، مثل لعبة أو فيديو",
+    "Start session": "ابدأ الجلسة", "Stop session": "أوقف الجلسة", "Not running.": "ما فيه جلسة شغالة.",
+    "Running: {app} since {time}": "شغالة: {app} من {time}",
+    "Screen time in the last hour": "وقت الشاشة في آخر ساعة",
+    "Allow “Usage access” for Harara to see which apps you used most.": "فعّل «الوصول إلى الاستخدام» لحرارة عشان يعرف التطبيقات اللي استخدمتها أكثر.",
+    "iPhone does not let apps see how other apps use power. Open Settings › Battery to see the list.":
+        "الأيفون ما يسمح للتطبيقات تشوف استهلاك التطبيقات الثانية. افتح الإعدادات › البطارية عشان تشوف القائمة.",
+    "Windows does not tell apps how other programs use power. Open Task Manager › Processes to see which programs work hardest.":
+        "ويندوز ما يعطي البرامج استهلاك البرامج الثانية. افتح مدير المهام › العمليات عشان تشوف أثقل البرامج.",
+    "Open iPhone Settings": "افتح إعدادات الأيفون", "Open Task Manager": "افتح مدير المهام",
+    "Manage apps in Settings": "إدارة التطبيقات من الإعدادات",
+    "Session saved.": "انحفظت الجلسة.", "Type the app name first, then start.": "اكتب اسم التطبيق أول، وبعدين ابدأ.",
+    "Allow tracking first.": "اسمح بالتتبع أول.",
+    "Started: {app}. Keep Harara open while you use it.": "بدأت: {app}. خلّ حرارة مفتوح وأنت تستخدمه.",
+    "heat {rise}°": "الحرارة {rise}°", "peak {peak}°": "الأعلى {peak}°", "battery -{rate}%/h": "البطارية -{rate}%/ساعة",
+    "iPhone: heat as level only": "الأيفون: الحرارة كمستوى فقط", "charged during session": "انشحن خلال الجلسة",
+    "Allow Harara to track app sessions?": "تسمح لحرارة يتتبع جلسات التطبيقات؟",
+    "Harara will read which apps were on screen in the last hour (Android “Usage access”) and record heat and battery during sessions you start. Everything stays on this phone.":
+        "حرارة بيقرأ التطبيقات اللي كانت على الشاشة في آخر ساعة («الوصول إلى الاستخدام» في أندرويد)، ويسجل الحرارة والبطارية في الجلسات اللي تبدأها. كل شي يبقى في جوالك.",
+    "Harara will record the heat level and battery while you track an app you name. iPhone does not let Harara see other apps, so you start and stop each session yourself. Everything stays on this phone.":
+        "حرارة بيسجل مستوى الحرارة والبطارية وأنت تتبع تطبيق تكتب اسمه. الأيفون ما يسمح لحرارة يشوف التطبيقات الثانية، فأنت تبدأ وتوقف كل جلسة بنفسك. كل شي يبقى في جوالك.",
+    "Harara will record the laptop's heat and battery while you track a program you name. Windows does not let Harara see other programs, so you start and stop each session yourself. Everything stays on this laptop.":
+        "حرارة بيسجل حرارة اللابتوب وبطاريته وأنت تتبع برنامج تكتب اسمه. ويندوز ما يسمح لحرارة يشوف البرامج الثانية، فأنت تبدأ وتوقف كل جلسة بنفسك. كل شي يبقى في اللابتوب.",
+    "Tracking is off. You can turn it on in Settings.": "التتبع مطفي. تقدر تشغله من الإعدادات.",
+    "Tracking allowed.": "تم السماح بالتتبع.",
+
+    # settings
+    "Alert limit": "حد التنبيه", "Dark mode": "الوضع الليلي",
+    "Auto-lower brightness when hot": "خفض السطوع تلقائياً لما يسخن", "Alert while charging": "التنبيه أثناء الشحن",
+    "Safe charging mode": "وضع الشحن الآمن",
+    "Reminds you to unplug at 80% and warns early when the device is warm on the charger.":
+        "يذكرك تفصل الشاحن عند 80%، وينبهك بدري إذا سخن الجهاز وهو على الشحن.",
+    "Weekly report": "تقرير أسبوعي", "Track app sessions": "تتبع جلسات التطبيقات",
+    "Encrypted backup (AES-256)": "نسخة احتياطية مشفرة (AES-256)", "Passphrase (8+ characters)": "كلمة السر (8 أحرف أو أكثر)",
+    "Readings are compressed, checked with CRC-32 and encrypted with your passphrase.": "القراءات تنضغط، وتنفحص بـ CRC-32، وتتشفر بكلمة السر حقتك.",
+    "Use a passphrase of at least 8 characters.": "استخدم كلمة سر من 8 أحرف على الأقل.",
+    "Encrypted backup is not available in this build.": "النسخة الاحتياطية المشفرة غير متاحة في هذي النسخة.",
+    "Saved {n} readings in {kb} KB: {file}": "انحفظت {n} قراءة في {kb} كيلوبايت: {file}",
+    "On a laptop Harara reads the temperature Windows shares (when it does) and alerts from {hot}°C, because laptops run hotter than phone batteries. Harara checks while it is open.":
+        "في اللابتوب، حرارة يقرأ الحرارة اللي يشاركها ويندوز (إذا شاركها)، وينبه من {hot}°م لأن اللابتوب أسخن من بطارية الجوال. حرارة يفحص وهو مفتوح.",
+    "On iPhone, Apple only shares a heat level (Normal, Warm, Hot, Critical), not a temperature, so there is no °C limit to set: Harara alerts at Hot or Critical. iPhone also pauses Harara when you leave it, so checks and alerts happen while the app is open.":
+        "في الأيفون، أبل تعطي مستوى الحرارة فقط (طبيعي، دافئ، حار، حرج) بدون رقم، فما فيه حد بالدرجات: حرارة ينبه عند حار أو حرج. والأيفون يوقف حرارة لما تطلع منه، فالفحص والتنبيه يصيرون والتطبيق مفتوح.",
+    "Harara checks and alerts while the app is open. When you leave the app, the phone may pause it, so keep Harara open while you game or charge. On iPhone, Apple only shares a heat level (Normal, Warm, Hot, Critical), so alerts use that level instead of a number.":
+        "حرارة يفحص وينبه والتطبيق مفتوح. لما تطلع من التطبيق ممكن الجوال يوقفه، فخلّه مفتوح وأنت تلعب أو تشحن. في الأيفون، أبل تعطي مستوى الحرارة فقط، فالتنبيه يعتمد على المستوى بدل الرقم.",
+    "Open Harara automatically": "افتح حرارة تلقائياً",
+    "iPhone pauses Harara when you leave it. A Shortcuts automation can open it for you when you plug in the charger, when the phone often gets hot.":
+        "الأيفون يوقف حرارة لما تطلع منه. أتمتة من تطبيق الاختصارات تقدر تفتحه لك لما توصل الشاحن، لأن الجوال يسخن غالباً وقتها.",
+    "Open the Shortcuts app › Automation › +.": "افتح تطبيق الاختصارات › الأتمتة › +.",
+    "Choose Charger › Is Connected (or Battery Level › Falls Below 20%).": "اختر الشاحن › متصل (أو مستوى البطارية › أقل من 20%).",
+    "Choose Run Immediately, then add the action Open App › Harara.": "اختر «تشغيل فوراً»، وأضف إجراء فتح التطبيق › حرارة.",
+
+    # privacy and about (TM260)
+    "Privacy and your data": "الخصوصية وبياناتك", "About and licences": "عن حرارة والتراخيص",
+    "Readings": "القراءات", "App sessions": "جلسات التطبيقات", "On": "مفعّل", "Off": "مطفي",
+    "Time, temperature or heat level, battery and charger. Kept 30 days.": "الوقت، والحرارة أو مستواها، والبطارية، والشاحن. تنحفظ 30 يوم.",
+    "Alerts Harara sent. Kept 30 days.": "التنبيهات اللي أرسلها حرارة. تنحفظ 30 يوم.",
+    "Names you typed and their heat and battery. Kept 30 days.": "أسماء التطبيقات اللي كتبتها مع حرارتها وبطاريتها. تنحفظ 30 يوم.",
+    "Everything stays on this device. Harara has no account and no server, and sends your readings nowhere.":
+        "كل شي يبقى في جهازك. حرارة ما عنده حساب ولا سيرفر، وما يرسل قراءاتك لأي مكان.",
+    "Never stored": "ما ينحفظ أبداً",
+    "Your name, phone number, location, contacts, photos or advertising ID.": "اسمك، رقمك، موقعك، جهات الاتصال، الصور، أو معرّف الإعلانات.",
+    "App-session tracking: {state}": "تتبع جلسات التطبيقات: {state}", "Oldest reading: {date}": "أقدم قراءة: {date}",
+    "Delete all my data": "احذف كل بياناتي",
+    "Deletes readings, alerts and sessions now. Your settings stay.": "يحذف القراءات والتنبيهات والجلسات الحين. وإعداداتك تبقى.",
+    "Delete all your data?": "تحذف كل بياناتك؟",
+    "This erases every reading, alert and session on this device. It cannot be undone.":
+        "بينمسح كل قراءة وتنبيه وجلسة في هذا الجهاز، وما تقدر ترجعها.",
+    "Cancel": "إلغاء", "Delete": "حذف", "All your data was deleted.": "انحذفت كل بياناتك.",
+    "Version {v}": "الإصدار {v}", "Our promise": "وعدنا",
+    "Harara shows only what your device really measures. It never claims to cool your device, and it says so when a reading is not available.":
+        "حرارة يعرض بس اللي يقيسه جهازك فعلاً. ما يدّعي إنه يبرّد جهازك، ويقول لك بصراحة إذا القراءة مو متاحة.",
+    "Not a safety device": "مو جهاز سلامة",
+    "Harara helps you notice heat. It is not a safety device and comes with no warranty. If your device is very hot, swollen or smells of burning, stop using it and contact the maker.":
+        "حرارة يساعدك تنتبه للسخونة. هو مو جهاز سلامة وما عليه ضمان. إذا جهازك حار جداً أو منتفخ أو تطلع منه ريحة حريق، وقف استخدامه وتواصل مع الشركة المصنّعة.",
+    "Open-source licences": "تراخيص المصادر المفتوحة",
+    "Harara is built with these open-source parts. Thank you to their authors.": "حرارة مبني بهذي الأجزاء مفتوحة المصدر. شكراً لأصحابها.",
+    "Student project, Arab Open University.": "مشروع طالبة، الجامعة العربية المفتوحة.",
+
+    # notifications
+    "Your weekly heat report": "تقرير الحرارة الأسبوعي",
+    "Open Harara to see how hot your phone got this week.": "افتح حرارة وشوف كم سخن جوالك هالأسبوع.",
+    "Warm while charging": "دافئ أثناء الشحن",
+    "Your device is getting warm on the charger. Unplug it for a while to protect the battery.":
+        "جهازك يسخن وهو على الشاحن. افصله شوي عشان تحمي البطارية.",
+    "Battery at {pct}%": "البطارية {pct}%",
+    "Unplug now to protect the battery. Charging to 100% often wears it faster.":
+        "افصل الشاحن الحين عشان تحمي البطارية. الشحن لـ 100% دايماً يستهلكها أسرع.",
+}

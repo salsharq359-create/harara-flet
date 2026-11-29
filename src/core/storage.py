@@ -14,6 +14,9 @@ DEFAULT_SETTINGS = {
     "unit": "C",
     "tracking_asked": "0",      # Harara's permission window was answered once
     "tracking_allowed": "0",    # the user allowed app-session tracking
+    "lang": "ar",               # interface language: ar (right to left) or en
+    "dark_mode": "0",
+    "safe_charging": "1",       # remind at 80% and warn early when warm on the charger
 }
 
 
@@ -63,6 +66,12 @@ class Store:
         self.db.execute("INSERT INTO readings VALUES (?,?,?,?,?,?)",
                         (r.timestamp, r.temp_c, r.level, r.battery_pct, int(r.charging), r.source))
         self.db.commit()
+
+    def readings_since(self, since: float) -> list:
+        """(ts, temp_c, level, battery, charging) rows, oldest first."""
+        return self.db.execute(
+            "SELECT ts, temp_c, level, battery, charging FROM readings WHERE ts>=? ORDER BY ts",
+            (since,)).fetchall()
 
     def add_alert(self, r: Reading) -> None:
         self.db.execute("INSERT INTO alerts VALUES (?,?,?)", (r.timestamp, r.temp_c, r.level))
@@ -156,6 +165,20 @@ class Store:
                         "end_temp": et, "start_batt": sb, "end_batt": eb,
                         "peak": peak, "charged": bool(charged)})
         return out
+
+    # ---------- the user's data (TM260: privacy and control) ----------
+    def data_counts(self) -> dict:
+        q = lambda sql: self.db.execute(sql).fetchone()[0]
+        first = q("SELECT MIN(ts) FROM readings")
+        return {"readings": q("SELECT COUNT(*) FROM readings"), "alerts": q("SELECT COUNT(*) FROM alerts"),
+                "sessions": q("SELECT COUNT(*) FROM sessions"), "since": first}
+
+    def delete_all_data(self) -> None:
+        """Erase every reading, alert and session. Settings stay, so the app keeps working."""
+        for table in ("readings", "alerts", "sessions"):
+            self.db.execute(f"DELETE FROM {table}")
+        self.db.commit()
+        self.db.execute("VACUUM")
 
     def prune(self, keep_days: int = 30) -> None:
         cutoff = time.time() - keep_days * 86400
