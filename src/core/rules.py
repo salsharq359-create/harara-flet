@@ -91,6 +91,8 @@ class Reading:
     battery_pct: int | None
     charging: bool
     source: str = "desktop"       # android / ios / windows / desktop
+    cpu_pct: float | None = None  # processor load, Windows only
+    power_saver: bool | None = None   # battery saver / Low Power Mode on (None = unknown)
 
 
 def is_over_limit(reading: Reading, limit_c: float) -> bool:

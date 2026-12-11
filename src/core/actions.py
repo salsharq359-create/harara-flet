@@ -69,6 +69,30 @@ def open_power_saver_settings() -> bool:
     return False
 
 
+def open_battery_page() -> bool:
+    """The "battery saver" button: opens the system's Battery page, where the user turns
+    the saver on (apps are not allowed to switch it themselves).
+    Android: Settings › Battery (falls back to Battery saver). iPhone: Settings › Battery,
+    where Low Power Mode is (falls back to Harara's page in Settings). Windows: Power & battery."""
+    try:
+        if PLATFORM == "windows":
+            return _open_windows("ms-settings:batterysaver")
+        if PLATFORM == "android":
+            try:
+                from jnius import autoclass
+                Intent = autoclass("android.content.Intent")
+                android_activity().startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+                return True
+            except Exception as exc:  # noqa: BLE001  (some phones hide this page)
+                print(f"[harara] battery page not available ({exc}); opening battery saver")
+                return _start_android_settings("ACTION_BATTERY_SAVER_SETTINGS")
+        if PLATFORM == "ios":
+            return _open_ios_url("App-prefs:BATTERY_USAGE")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[harara] could not open the battery page: {exc}")
+    return False
+
+
 def open_app_management() -> bool:
     try:
         if PLATFORM == "windows":
@@ -94,9 +118,17 @@ def open_usage_access_settings() -> bool:
 
 def _open_ios_settings() -> bool:
     """يفتح صفحة حرارة في تطبيق إعدادات الآيفون."""
+    return _open_ios_url("app-settings:")
+
+
+def _open_ios_url(link: str) -> bool:
+    """Opens a Settings link on iPhone. "App-prefs:" links are not public, so when
+    iOS refuses one Harara opens its own page in Settings instead."""
     from pyobjus import autoclass, objc_str
     app = autoclass("UIApplication").sharedApplication()
-    url = autoclass("NSURL").URLWithString_(objc_str("app-settings:"))
+    url = autoclass("NSURL").URLWithString_(objc_str(link))
+    if url is None and link != "app-settings:":
+        return _open_ios_url("app-settings:")
     try:
         options = autoclass("NSDictionary").dictionary()
         app.openURL_options_completionHandler_(url, options, None)

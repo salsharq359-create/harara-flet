@@ -17,6 +17,7 @@ DEFAULT_SETTINGS = {
     "lang": "ar",               # interface language: ar (right to left) or en
     "dark_mode": "0",
     "safe_charging": "1",       # remind at 80% and warn early when warm on the charger
+    "forecast_alerts": "1",     # warn early when the forecast reaches the limit
 }
 
 
@@ -42,6 +43,9 @@ class Store:
                 start_batt INTEGER, end_batt INTEGER);
             CREATE INDEX IF NOT EXISTS sessions_start ON sessions(start_ts);
         """)
+        cols = [c[1] for c in self.db.execute("PRAGMA table_info(readings)")]
+        if "cpu" not in cols:                   # added in 0.6: processor load (Windows)
+            self.db.execute("ALTER TABLE readings ADD COLUMN cpu REAL")
         self.db.commit()
 
     # ---------- settings ----------
@@ -63,8 +67,10 @@ class Store:
 
     # ---------- readings ----------
     def add_reading(self, r: Reading) -> None:
-        self.db.execute("INSERT INTO readings VALUES (?,?,?,?,?,?)",
-                        (r.timestamp, r.temp_c, r.level, r.battery_pct, int(r.charging), r.source))
+        self.db.execute("INSERT INTO readings (ts, temp_c, level, battery, charging, source, cpu) "
+                        "VALUES (?,?,?,?,?,?,?)",
+                        (r.timestamp, r.temp_c, r.level, r.battery_pct, int(r.charging), r.source,
+                         getattr(r, "cpu_pct", None)))
         self.db.commit()
 
     def readings_since(self, since: float) -> list:
@@ -72,6 +78,10 @@ class Store:
         return self.db.execute(
             "SELECT ts, temp_c, level, battery, charging FROM readings WHERE ts>=? ORDER BY ts",
             (since,)).fetchall()
+
+    def alert_count(self, since: float, until: float | None = None) -> int:
+        until = 1e18 if until is None else until
+        return self.db.execute("SELECT COUNT(*) FROM alerts WHERE ts>=? AND ts<?", (since, until)).fetchone()[0]
 
     def add_alert(self, r: Reading) -> None:
         self.db.execute("INSERT INTO alerts VALUES (?,?,?)", (r.timestamp, r.temp_c, r.level))

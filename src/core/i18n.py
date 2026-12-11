@@ -24,12 +24,16 @@ def is_rtl() -> bool:
 
 def t(text: str, **values) -> str:
     out = AR.get(text, text) if _lang == "ar" else text
+    if values and _lang == "ar":
+        # a temperature such as "40°C" or "-0.1°" inside an Arabic sentence would show as "C°40"
+        values = {k: ltr(v) if isinstance(v, str) and "°" in v and not v.startswith("\u200e") else v
+                  for k, v in values.items()}
     return out.format(**values) if values else out
 
 
 def ltr(text: str) -> str:
     """Keep a signed number such as "+2°" or "-12%/h" in its order inside Arabic text."""
-    return "\u200e" + text if _lang == "ar" else text
+    return "\u200e" + text + "\u200e" if _lang == "ar" else text   # both sides: "°" stays at the end
 
 
 def level_label(level: str) -> str:
@@ -224,3 +228,70 @@ AR = {
     "Unplug now to protect the battery. Charging to 100% often wears it faster.":
         "افصل الشاحن الحين عشان تحمي البطارية. الشحن لـ 100% دايماً يستهلكها أسرع.",
 }
+
+# ---------- 0.6: forecast, causes, weekly report, battery saver, processor ----------
+AR.update({
+    "Forecast in 10 minutes": "التوقع بعد 10 دقائق",
+    "Forecast early warning": "تنبيه مبكر من التوقع",
+    "Warns you when the forecast says the device will pass the limit within 10 minutes.":
+        "ينبهك إذا توقّع حرارة أن الجهاز سيتجاوز الحد خلال 10 دقائق.",
+    "Harara needs a few minutes of readings to forecast.": "حرارة يحتاج بضع دقائق من القراءات حتى يتوقع.",
+    "iPhone shares only a heat level, not a number, so Harara cannot forecast it.":
+        "الآيفون يعطي مستوى الحرارة فقط وليس رقماً، لذلك لا يستطيع حرارة توقعها.",
+    "This laptop does not share its temperature, so there is no forecast.":
+        "هذا اللابتوب لا يشارك حرارته، لذلك لا يوجد توقع.",
+    "Rising {rate}° a minute: it may reach {limit} in about {m} min.":
+        "ترتفع {rate}° كل دقيقة: قد تصل إلى {limit} خلال {m} دقيقة تقريباً.",
+    "Rising: about {temp} in 10 minutes.": "في ارتفاع: حوالي {temp} بعد 10 دقائق.",
+    "Cooling down: about {temp} in 10 minutes.": "تبرد: حوالي {temp} بعد 10 دقائق.",
+    "Steady: about {temp} in 10 minutes.": "ثابتة: حوالي {temp} بعد 10 دقائق.",
+    "Heat forecast: getting hot": "توقع الحرارة: الجهاز سيسخن",
+    "At this pace your {device} may reach {limit} in about {m} min.":
+        "بهذه السرعة قد يصل {device} إلى {limit} خلال {m} دقيقة تقريباً.",
+    "Likely cause: {causes}.": "السبب المحتمل: {causes}.",
+    "charging": "الشحن",
+    "charging near full ({pct}%)": "الشحن وهو شبه ممتلئ ({pct}%)",
+    "{app} using {cpu}% of the processor": "{app} يستخدم {cpu}% من المعالج",
+    "a busy processor ({cpu}%)": "معالج مشغول ({cpu}%)",
+    "using {app}": "استخدام {app}",
+    "{app} ({min} min on screen)": "{app} ({min} دقيقة على الشاشة)",
+    "heavy use (games, camera or video)": "استخدام ثقيل (ألعاب أو كاميرا أو فيديو)",
+    "heavy use or hot surroundings": "استخدام ثقيل أو مكان حار",
+    "hot surroundings (sun or a hot car)": "مكان حار (الشمس أو سيارة حارة)",
+    "Battery saver mode": "وضع توفير الشحن",
+    "Opens Settings › Battery. Turn on Low Power Mode there.":
+        "يفتح الإعدادات › البطارية. شغّلي وضع الطاقة المنخفضة من هناك.",
+    "Opens Settings › Battery. Turn on Power saving there.":
+        "يفتح الإعدادات › البطارية. شغّلي توفير الطاقة من هناك.",
+    "Opens Settings › Power & battery. Turn on Battery saver there.":
+        "يفتح الإعدادات › الطاقة والبطارية. شغّلي موفّر البطارية من هناك.",
+    "The Battery page opens on a phone or a Windows laptop.": "صفحة البطارية تفتح على الجوال أو لابتوب ويندوز.",
+    "Processor": "المعالج",
+    "Programs using the processor now (over one second).": "البرامج التي تستخدم المعالج الآن (خلال ثانية واحدة).",
+    "Reading the busiest programs…": "جاري قراءة أكثر البرامج استخداماً…",
+    "Refresh": "تحديث",
+    "Windows did not list the programs. Open Task Manager › Processes to see which programs work hardest.":
+        "ويندوز لم يعرض البرامج. افتحي إدارة المهام › العمليات لتري أكثر البرامج عملاً.",
+    "Weekly report": "التقرير الأسبوعي",
+    "This week against last week, and export your readings.": "هذا الأسبوع مقارنة بالأسبوع الماضي، وتصدير قراءاتك.",
+    "Cooler than last week": "أبرد من الأسبوع الماضي",
+    "Hotter than last week": "أسخن من الأسبوع الماضي",
+    "About the same as last week": "تقريباً مثل الأسبوع الماضي",
+    "Your first week with Harara": "أسبوعك الأول مع حرارة",
+    "No readings this week yet": "لا توجد قراءات هذا الأسبوع بعد",
+    "Average {avg} ({change} against last week).": "المتوسط {avg} ({change} مقارنة بالأسبوع الماضي).",
+    "{n} readings · {alerts} alerts (last week {prev}).": "{n} قراءة · {alerts} تنبيه (الأسبوع الماضي {prev}).",
+    "Hottest moment each day": "أعلى حرارة في كل يوم",
+    "Hottest level each day": "أعلى مستوى حرارة في كل يوم",
+    "Time warm or hotter": "وقت الدفء أو أكثر",
+    "Of that on the charger": "منه على الشاحن",
+    "Export your readings": "تصدير قراءاتك",
+    "Every reading from the last 30 days as a CSV file, for Excel or Google Sheets.":
+        "كل القراءات في آخر 30 يوماً كملف CSV يفتح في Excel أو Google Sheets.",
+    "Export CSV": "تصدير CSV",
+    "No readings to export yet.": "لا توجد قراءات للتصدير بعد.",
+    "Harara readings": "قراءات حرارة",
+    "Exported {n} readings.": "تم تصدير {n} قراءة.",
+    "Saved {n} readings to {path}": "تم حفظ {n} قراءة في {path}",
+    "Export did not work on this device.": "التصدير لم يعمل على هذا الجهاز.",
+})

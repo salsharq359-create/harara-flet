@@ -47,15 +47,19 @@ class AndroidSensor:
         plugged = intent.getIntExtra(bm.EXTRA_PLUGGED, 0) > 0
 
         heat = level_from_temp(temp_c) if temp_c > -100 else None
+        pm = ctx.getSystemService(self.Context.POWER_SERVICE)
         if self.VERSION.SDK_INT >= 29:                       # Android 10+
-            pm = ctx.getSystemService(self.Context.POWER_SERVICE)
             heat = worst_level(heat, level_from_android_thermal_status(pm.getCurrentThermalStatus()))
+        try:
+            saver = bool(pm.isPowerSaveMode())
+        except Exception:  # noqa: BLE001
+            saver = None
 
         return Reading(timestamp=time.time(),
                        temp_c=temp_c if temp_c > -100 else None,
                        level=heat or "normal",
                        battery_pct=int(level * 100 / scale) if level >= 0 else None,
-                       charging=plugged, source=self.source)
+                       charging=plugged, source=self.source, power_saver=saver)
 
 
 class IOSSensor:
@@ -86,10 +90,14 @@ class IOSSensor:
         state = int(self._get(self.process_info, "thermalState", 0))
         battery = float(self._get(self.device, "batteryLevel", -1.0))      # -1.0 when unknown
         battery_state = int(self._get(self.device, "batteryState", 0))     # 2 = charging, 3 = full
+        low_power = self._get(self.process_info, "isLowPowerModeEnabled", None)
+        if low_power is None:
+            low_power = self._get(self.process_info, "lowPowerModeEnabled", None)
         return Reading(timestamp=time.time(), temp_c=None,
                        level=level_from_ios_thermal_state(state),
                        battery_pct=int(battery * 100) if battery >= 0 else None,
-                       charging=battery_state in (2, 3), source=self.source)
+                       charging=battery_state in (2, 3), source=self.source,
+                       power_saver=None if low_power is None else bool(low_power))
 
 
 class WindowsSensor:
@@ -109,14 +117,35 @@ class WindowsSensor:
         self._ctypes = ctypes
         self._status_type = SystemPowerStatus
         self._kernel32 = ctypes.windll.kernel32
+        self._filetime = wintypes.FILETIME
         self.temp_supported = True          # becomes False after the first failed WMI read
+        self._cpu_prev = self._cpu_times()
 
     def _power(self):
+        """(battery %, plugged in, battery saver on)."""
         status = self._status_type()
         if not self._kernel32.GetSystemPowerStatus(self._ctypes.byref(status)):
-            return None, False
+            return None, False, None
         no_battery = status.BatteryFlag == 128 or status.BatteryLifePercent == 255
-        return (None if no_battery else int(status.BatteryLifePercent)), status.ACLineStatus == 1
+        return ((None if no_battery else int(status.BatteryLifePercent)), status.ACLineStatus == 1,
+                status.SystemStatusFlag == 1)
+
+    def _cpu_times(self):
+        """(idle, kernel, user) in 100 ns units from GetSystemTimes; kernel includes idle."""
+        idle, kernel, user = self._filetime(), self._filetime(), self._filetime()
+        if not self._kernel32.GetSystemTimes(self._ctypes.byref(idle), self._ctypes.byref(kernel),
+                                             self._ctypes.byref(user)):
+            return None
+        value = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+        return value(idle), value(kernel), value(user)
+
+    def _cpu(self):
+        """Processor load in % since the previous reading."""
+        now = self._cpu_times()
+        prev, self._cpu_prev = self._cpu_prev, now
+        if now is None or prev is None:
+            return None
+        return cpu_percent(prev, now)
 
     def _temperature(self):
         if not self.temp_supported:
@@ -136,11 +165,21 @@ class WindowsSensor:
             return None
 
     def read(self) -> Reading:
-        battery, plugged = self._power()
+        battery, plugged, saver = self._power()
         temp = self._temperature()
         return Reading(timestamp=time.time(), temp_c=temp,
                        level=level_from_laptop_temp(temp) if temp is not None else "normal",
-                       battery_pct=battery, charging=plugged, source=self.source)
+                       battery_pct=battery, charging=plugged, source=self.source,
+                       cpu_pct=self._cpu(), power_saver=saver)
+
+
+def cpu_percent(prev, now):
+    """Busy share of the processor between two (idle, kernel, user) samples, 0-100."""
+    d_idle = now[0] - prev[0]
+    d_total = (now[1] - prev[1]) + (now[2] - prev[2])
+    if d_total <= 0:
+        return None
+    return round(max(0.0, min(100.0, 100.0 * (1 - d_idle / d_total))), 1)
 
 
 class SimulatedSensor:
