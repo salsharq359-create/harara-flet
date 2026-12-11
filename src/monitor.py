@@ -5,8 +5,11 @@
 import os
 import time
 
-from core import packet
+from core import packet, usage
 from core.algorithms import RollingWindow
+from core.causes import detect_causes
+from core.forecast import linear_forecast
+from core.report import csv_bytes, weekly_report
 from core.i18n import level_label, ltr, t
 from core.insights import tips_from_history
 from core.rules import (LAPTOP_HOT_FROM, LEVEL_ORDER, WARM, AlertPolicy,
@@ -47,6 +50,17 @@ class Monitor:
         self.alert_body = ""
         self._full_noticed = False          # the 80% reminder was sent for this charge
         self._warm_charge_ts = -1e18        # last "warm while charging" warning
+        # 0.6: forecast, causes, processor
+        self.forecast = None
+        self.forecast_value = "--"
+        self.forecast_text = ""
+        self.causes = []
+        self.cause_text = ""
+        self.cpu_text = "--"
+        self.recent_app = None              # Android: (app, minutes) in the last 10 minutes
+        self._recent_app_ts = -1e18
+        self.top_program = None             # Windows: (program, %) set by the screen
+        self._forecast_ts = -1e18           # last early warning from the forecast
 
     @property
     def is_ios(self) -> bool:
@@ -60,6 +74,11 @@ class Monitor:
     def limit_text(self) -> str:
         return format_temp(self.policy.limit_c, self.unit)
 
+    @property
+    def hot_from(self) -> float:
+        """The temperature the forecast watches: the user's limit, or the laptop's hot band."""
+        return LAPTOP_HOT_FROM if self.is_windows else self.policy.limit_c
+
     # ---------- حلقة المراقبة ----------
     def tick(self):
         """قراءة وحدة. يرجع Reading إذا لازم نرسل تنبيه، وإلا None."""
@@ -67,8 +86,20 @@ class Monitor:
         self.last = r
         self.store.add_reading(r)
         self.window.push(r.timestamp, r.temp_c)
+        self._refresh_recent_app(r)
         self.update_texts(r)
         return r if self.policy.should_alert(r) else None
+
+    def _refresh_recent_app(self, r):
+        """Android: which app was on screen most in the last 10 minutes, when heat matters.
+        Asked at most once a minute."""
+        hotish = LEVEL_ORDER.index(r.level) >= LEVEL_ORDER.index(WARM)
+        rise = self.window.rise()
+        if self.platform not in ("android", "desktop") or not (hotish or (rise or 0) >= 3):
+            return
+        if r.timestamp - self._recent_app_ts >= 60:
+            self._recent_app_ts = r.timestamp
+            self.recent_app = usage.recent_top_app(600)
 
     def update_texts(self, r=None):
         """Screen texts for reading r, in the current language (also after a language change)."""
@@ -97,6 +128,9 @@ class Monitor:
             change = self.store.temp_change(3600)
             self.change_text = "--" if change is None else ltr(f"{change:+.0f}°")
         rise = self.window.rise()
+        self.cpu_text = f"{r.cpu_pct:.0f}%" if r.cpu_pct is not None else "--"
+        self.update_forecast(r)
+        self.update_causes(r, rise)
         tips = suggestions_for(r, self.brightness_lowered)
         if no_laptop_temp:
             self.tip_text = t("This laptop does not share its temperature with apps, so Harara shows "
@@ -112,6 +146,83 @@ class Monitor:
         else:
             self.tip_text = t("All good. Harara checks every 30 seconds while it is open.")
 
+    # ---------- 0.6: forecast ----------
+    def update_forecast(self, r):
+        no_number = r.temp_c is None
+        self.forecast = None if no_number else linear_forecast(list(self.window.items), 600)
+        f = self.forecast
+        if self.is_ios:
+            self.forecast_value = "--"
+            self.forecast_text = t("iPhone shares only a heat level, not a number, so Harara cannot forecast it.")
+            return
+        if no_number:
+            self.forecast_value = "--"
+            self.forecast_text = t("This laptop does not share its temperature, so there is no forecast.")
+            return
+        if f is None:
+            self.forecast_value = "--"
+            self.forecast_text = t("Harara needs a few minutes of readings to forecast.")
+            return
+        self.forecast_value = format_temp(f.predicted_c, self.unit, False)
+        pred = format_temp(f.predicted_c, self.unit)
+        minutes = f.minutes_to(self.hot_from)
+        if minutes is not None and minutes <= 10:
+            self.forecast_text = t("Rising {rate}° a minute: it may reach {limit} in about {m} min.",
+                                   rate=f"{f.per_min:.1f}", limit=format_temp(self.hot_from, self.unit),
+                                   m=f"{max(1, round(minutes))}")
+        elif f.trend == "rising":
+            self.forecast_text = t("Rising: about {temp} in 10 minutes.", temp=pred)
+        elif f.trend == "falling":
+            self.forecast_text = t("Cooling down: about {temp} in 10 minutes.", temp=pred)
+        else:
+            self.forecast_text = t("Steady: about {temp} in 10 minutes.", temp=pred)
+
+    def forecast_notice(self, r=None, now=None):
+        """(title, body) when the forecast says the limit is near and no alert came yet."""
+        r = r or self.last
+        f = self.forecast
+        if r is None or f is None or not self.store.get_bool("forecast_alerts"):
+            return None
+        now = r.timestamp if now is None else now
+        if is_over_limit(r, self.policy.limit_c) or now - self.policy.last_alert_ts < 600:
+            return None
+        minutes = f.minutes_to(self.hot_from)
+        if minutes is None or minutes > 10 or now - self._forecast_ts < 900:
+            return None
+        self._forecast_ts = now
+        device = t("laptop") if self.is_windows else t("phone")
+        body = t("At this pace your {device} may reach {limit} in about {m} min.", device=device,
+                 limit=format_temp(self.hot_from, self.unit), m=f"{max(1, round(minutes))}")
+        if self.cause_text:
+            body += " " + self.cause_text
+        return t("Heat forecast: getting hot"), body
+
+    # ---------- 0.6: why is it hot? ----------
+    def update_causes(self, r, rise=None):
+        active = self.store.active_session()
+        self.causes = detect_causes(r, rise=rise, session_app=active[1] if active else None,
+                                    top_app=self.recent_app if self.platform in ("android", "desktop") else None,
+                                    cpu_pct=r.cpu_pct, top_program=self.top_program,
+                                    platform=self.platform)
+        if not self.causes:
+            self.cause_text = ""
+            return
+        labels = [cause_label(k, v) for k, v in self.causes]
+        self.cause_text = t("Likely cause: {causes}.", causes=" + ".join(labels))
+
+    # ---------- 0.6: weekly report and export ----------
+    def weekly(self, now=None) -> dict:
+        now = time.time() if now is None else now
+        week = 7 * 86400
+        return weekly_report(self.store.readings_since(now - 2 * week),
+                             self.store.alert_count(now - week),
+                             self.store.alert_count(now - 2 * week, now - week), now)
+
+    def export_csv(self):
+        """(file name, CSV bytes, number of readings) of every reading kept (30 days)."""
+        rows = self.store.readings_since(0)
+        return time.strftime("harara-readings-%Y%m%d.csv"), csv_bytes(rows), len(rows)
+
     # ---------- وضع الشحن الآمن ----------
     def charging_notice(self, r=None, now=None):
         """(title, body) when the safe-charging mode should speak up, else None.
@@ -125,8 +236,9 @@ class Monitor:
         if not r.charging:
             self._full_noticed = False
             return None
-        warmish = LEVEL_ORDER.index(r.level) >= LEVEL_ORDER.index(WARM)
-        if warmish and not self.policy.should_alert(r) and now - self._warm_charge_ts >= 600:
+        # Only "Warm": a Hot or Critical reading already gets the normal alert (or is in its 10-minute pause).
+        warm_only = r.level == WARM and not is_over_limit(r, self.policy.limit_c)
+        if warm_only and now - self._warm_charge_ts >= 600:
             self._warm_charge_ts = now
             return (t("Warm while charging"),
                     t("Your device is getting warm on the charger. Unplug it for a while to protect the battery."))
@@ -173,6 +285,8 @@ class Monitor:
         else:
             self.alert_title = t("Heat level: {level}", level=level_label(r.level))
             self.alert_body = t("Your iPhone is running hot. Open Harara for suggested actions.")
+        if self.cause_text:
+            self.alert_body += " " + self.cause_text
         return self.alert_title, self.alert_body
 
     # ---------- إجراءات المستخدم ----------
@@ -286,6 +400,22 @@ def tip_text(key: str, v: dict, platform: str):
         return (t("{app} drains the battery fastest", app=v["app"]),
                 t("About {rate}% per hour. Lower the brightness and close it fully when you finish.", rate=v["rate"]))
     return (t("Healthy habits"), t("No heat pattern stands out this week. Keep it up."))
+
+
+def cause_label(key: str, v: dict) -> str:
+    """Short words for one detected cause, in the current language."""
+    labels = {
+        "charging": lambda: t("charging"),
+        "charging_full": lambda: t("charging near full ({pct}%)", pct=v["pct"]),
+        "busy_program": lambda: t("{app} using {cpu}% of the processor", app=v["app"], cpu=v["cpu"]),
+        "busy_cpu": lambda: t("a busy processor ({cpu}%)", cpu=v["cpu"]),
+        "session_app": lambda: t("using {app}", app=v["app"]),
+        "heavy_app": lambda: t("{app} ({min} min on screen)", app=v["app"], min=v["min"]),
+        "heavy_use": lambda: t("heavy use (games, camera or video)"),
+        "use_or_surroundings": lambda: t("heavy use or hot surroundings"),
+        "surroundings": lambda: t("hot surroundings (sun or a hot car)"),
+    }
+    return labels[key]()
 
 
 def _hour_label(h: int) -> str:

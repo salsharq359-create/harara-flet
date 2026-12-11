@@ -25,7 +25,7 @@ from core.storage import Store
 from monitor import Monitor
 
 PLATFORM = current_platform()
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 LICENCES = [  # TM260 Meeting 5: credit every open-source part and its licence
     ("Python", "Python Software Foundation License"),
     ("Flet, flet-notifications", "Apache License 2.0"),
@@ -62,7 +62,7 @@ def apply_palette(dark: bool) -> None:
 apply_palette(False)
 W500, W600, W700 = ft.FontWeight.W_500, ft.FontWeight.W_600, ft.FontWeight.W_700
 
-ALERT_ID, WEEKLY_ID, CHARGE_ID = 10, 11, 12
+ALERT_ID, WEEKLY_ID, CHARGE_ID, FORECAST_ID = 10, 11, 12, 13
 TICK_SECONDS = 3 if PLATFORM == "desktop" else 30
 
 
@@ -121,6 +121,10 @@ class HararaApp:
         self.pass_field = ft.TextField(password=True, can_reveal_password=True, border_radius=12)
         self.body = ft.Column(spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
         self.nav = ft.NavigationBar(on_change=self._nav_changed)
+        self.programs = None             # Windows: busiest programs, loaded off the screen thread
+        self._programs_ts = -1e18
+        self._programs_loading = False
+        self._share = None               # keeps the share sheet service alive while it is open
 
     def apply_look(self):
         """Language, direction and colours from the settings; called before every render."""
@@ -174,7 +178,8 @@ class HararaApp:
     def render(self):
         builders = {"welcome": self.welcome_view, "home": self.home_view, "alert": self.alert_view,
                     "actions": self.actions_view, "log": self.log_view, "apps": self.apps_view,
-                    "settings": self.settings_view, "privacy": self.privacy_view, "about": self.about_view}
+                    "settings": self.settings_view, "privacy": self.privacy_view, "about": self.about_view,
+                    "report": self.report_view}
         tabs = {"home": 0, "log": 1, "apps": 2, "settings": 3}
         self.apply_look()
         if self.screen in tabs:
@@ -199,14 +204,33 @@ class HararaApp:
         if alert_reading is not None:
             await self.send_alert(alert_reading)
             return
-        notice = self.m.charging_notice()
-        if notice is not None:
-            try:
-                await self.notifications.show(CHARGE_ID, title=notice[0], body=notice[1])
-            except Exception as ex:  # noqa: BLE001
-                print(f"notification error: {ex}")
-            self.toast(f"{notice[0]}: {notice[1]}")
+        for nid, notice in ((FORECAST_ID, self.m.forecast_notice()), (CHARGE_ID, self.m.charging_notice())):
+            if notice is not None:
+                try:
+                    await self.notifications.show(nid, title=notice[0], body=notice[1])
+                except Exception as ex:  # noqa: BLE001
+                    print(f"notification error: {ex}")
+        r = self.m.last
+        if (PLATFORM == "windows" and r is not None and (r.cpu_pct or 0) >= 60
+                and time.time() - self._programs_ts >= 120):
+            await self.load_programs()          # who is using the processor? (for the cause)
         if self.screen in ("home", "alert", "actions"):
+            self.render()
+
+    async def load_programs(self, e=None):
+        """Windows: the busiest programs over one second, read off the screen thread."""
+        if self._programs_loading:
+            return
+        self._programs_loading = True
+        try:
+            self.programs = await asyncio.to_thread(usage.top_programs)
+            self._programs_ts = time.time()
+            self.m.top_program = self.programs[0] if self.programs else None
+            if self.m.last is not None:
+                self.m.update_causes(self.m.last, self.m.window.rise())
+        finally:
+            self._programs_loading = False
+        if self.screen in ("apps", "home"):
             self.render()
 
     async def send_alert(self, r):
@@ -253,9 +277,13 @@ class HararaApp:
         self.m.brightness_lowered = bool(on)
         actions.set_brightness(0.4 if on else 1.0)
 
+    def open_battery(self, e=None):
+        if not actions.open_battery_page() and PLATFORM in ("desktop",):
+            self.toast(t("The Battery page opens on a phone or a Windows laptop."))
+
     def run_action(self, key):
         if key == "power_saver":
-            actions.open_power_saver_settings()
+            self.open_battery()
         elif key == "heavy_apps":
             self.go("apps")
 
@@ -333,14 +361,58 @@ class HararaApp:
 
     def home_view(self):
         m = self.m
+        third = stat(t("Processor"), m.cpu_text) if PLATFORM == "windows" else stat(m.change_label, m.change_text)
+        tip = [txt(m.tip_text, 15, color=ORANGE_TEXT)]
+        if m.cause_text:
+            tip.insert(0, ft.Row([ft.Icon(ft.Icons.TROUBLESHOOT, color=ORANGE_TEXT, size=20),
+                                  txt(m.cause_text, 15, W600, ORANGE_TEXT, expand=True)], spacing=8,
+                                 vertical_alignment=ft.CrossAxisAlignment.START))
         return [
             ft.Row([self.logo(36), txt(t("Home"), 22, W700)], spacing=10),
             ft.Row([self.gauge()], alignment=ft.MainAxisAlignment.CENTER),
-            ft.Row([stat(t("Battery"), m.battery_text), stat(t("Charger"), m.charger_text),
-                    stat(m.change_label, m.change_text)], spacing=10),
-            card(txt(m.tip_text, 15, color=ORANGE_TEXT), bgcolor=WARM_CARD, padding=16),
+            ft.Row([stat(t("Battery"), m.battery_text), stat(t("Charger"), m.charger_text), third], spacing=10),
+            self.forecast_card(),
+            card(ft.Column(tip, spacing=8), bgcolor=WARM_CARD, padding=16),
+            self.battery_saver_card(),
             ft.Row([pill(t("See suggested actions"), self.open_actions)]),
         ]
+
+    def forecast_card(self):
+        m = self.m
+        f = m.forecast
+        icon = {"rising": ft.Icons.TRENDING_UP, "falling": ft.Icons.TRENDING_DOWN}.get(
+            f.trend if f else "", ft.Icons.TRENDING_FLAT)
+        near = f is not None and f.minutes_to(m.hot_from) is not None and f.minutes_to(m.hot_from) <= 10
+        color = ORANGE if near else TEAL
+        value = [txt(m.forecast_value, 26, W700, color)]
+        if f is not None:
+            value.append(txt(f"±{f.margin_c:.1f}°", 12, color=GREY))
+        return card(ft.Row([
+            ft.Icon(icon, color=color, size=30),
+            ft.Column([txt(t("Forecast in 10 minutes"), 13, color=GREY), txt(m.forecast_text, 14, W600)],
+                      spacing=2, expand=True),
+            ft.Column(value, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER), bgcolor=SURFACE,
+            border=ft.Border.all(1, BORDER), padding=14)
+
+    def battery_saver_card(self):
+        """The battery saver button: opens the system Battery page (apps cannot switch it on themselves)."""
+        r = self.m.last
+        state = None if r is None else r.power_saver
+        where = (t("Opens Settings › Battery. Turn on Low Power Mode there.") if PLATFORM == "ios" else
+                 t("Opens Settings › Power & battery. Turn on Battery saver there.") if PLATFORM == "windows" else
+                 t("Opens Settings › Battery. Turn on Power saving there."))
+        status = (t("On") if state else t("Off")) if state is not None else ""
+        title = [txt(t("Battery saver mode"), 16, W600)]
+        if status:
+            title.append(ft.Container(content=txt(status, 12, W600, LEVEL_FG),
+                                      bgcolor=TEAL if state else GREY, border_radius=10,
+                                      padding=ft.Padding.symmetric(horizontal=8, vertical=2)))
+        return card(ft.Row([
+            ft.Icon(ft.Icons.BATTERY_SAVER, color=TEAL, size=30),
+            ft.Column([ft.Row(title, spacing=8), txt(where, 13, color=GREY)], spacing=2, expand=True),
+            ft.FilledButton(t("Open"), on_click=self.open_battery, style=ft.ButtonStyle(bgcolor=BTN, color=BTN_FG)),
+        ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER), on_click=self.open_battery, padding=14)
 
     # ---------- 3. التنبيه ----------
     def alert_view(self):
@@ -369,7 +441,8 @@ class HararaApp:
         m = self.m
         rows = []
         n_apps = len(usage.top_apps() or [])
-        for s in suggestions_for(m.last, m.brightness_lowered, heavy_apps=n_apps) if m.last else []:
+        saver_on = bool(m.last and m.last.power_saver)
+        for s in suggestions_for(m.last, m.brightness_lowered, power_saver_on=saver_on, heavy_apps=n_apps) if m.last else []:
             kind = s.kind
             if kind == "toggle" and PLATFORM != "android":
                 kind = "tip"            # تغيير السطوع من التطبيق متاح على أندرويد فقط
@@ -489,6 +562,12 @@ class HararaApp:
                 ft.Column([txt(t("Hottest moment"), 13, color=GREY), txt(hot_when, 15, W600)], spacing=2, expand=True),
                 txt(hot_val, 26, W700, ORANGE_TEXT)], vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 bgcolor=WARM_CARD),
+            card(ft.Row([ft.Icon(ft.Icons.SUMMARIZE_OUTLINED, color=TEAL),
+                         ft.Column([txt(t("Weekly report"), 16, W600),
+                                    txt(t("This week against last week, and export your readings."), 13, color=GREY)],
+                                   spacing=2, expand=True),
+                         ft.Icon(ft.Icons.CHEVRON_RIGHT, color=GREY)]),
+                 on_click=lambda e: self.go("report"), padding=14),
             self.tips_card(),
         ]
 
@@ -573,8 +652,24 @@ class HararaApp:
         apps = usage.top_apps()
         rows = []
         if apps is None and PLATFORM == "windows":
-            note = t("Windows does not tell apps how other programs use power. "
-                     "Open Task Manager › Processes to see which programs work hardest.")
+            note = t("Programs using the processor now (over one second).")
+            if self.programs is None or time.time() - self._programs_ts > 30:
+                if not self._programs_loading:
+                    self.page.run_task(self.load_programs)
+            if self.programs:
+                colors = [ORANGE, "#B45309", "#6B7F95", "#6B7F95"]
+                top = max(p for _, p in self.programs) or 1
+                for i, (name, pct) in enumerate(self.programs):
+                    rows.append(card(ft.Column([
+                        ft.Row([txt(name, 15, W600, expand=True), txt(f"{pct:.0f}%", 14, color=GREY)]),
+                        ft.ProgressBar(value=pct / max(top, 1), color=colors[min(i, 3)], bgcolor=TRACK,
+                                       bar_height=8, border_radius=4)], spacing=6), padding=12))
+            elif self.programs == []:
+                note = t("Windows did not list the programs. Open Task Manager › Processes to see which programs work hardest.")
+            else:
+                note = t("Reading the busiest programs…")
+            rows.append(ft.Row([ft.TextButton(t("Refresh"), icon=ft.Icons.REFRESH,
+                                              on_click=lambda e: self.page.run_task(self.load_programs))]))
         elif apps is None:
             note = t("iPhone does not let apps see how other apps use power. "
                      "Open Settings › Battery to see the list.")
@@ -660,6 +755,9 @@ class HararaApp:
             switch_row("Safe charging mode", "safe_charging", look_changed),
             txt(t("Reminds you to unplug at 80% and warns early when the device is warm on the charger."),
                 12, color=GREY),
+            switch_row("Forecast early warning", "forecast_alerts"),
+            txt(t("Warns you when the forecast says the device will pass the limit within 10 minutes."),
+                12, color=GREY),
             switch_row("Weekly report", "weekly_report", lambda: self.page.run_task(self.schedule_weekly)),
             switch_row("Track app sessions", "tracking_allowed"),
         ], spacing=6)))
@@ -704,6 +802,83 @@ class HararaApp:
         items.append(link(ft.Icons.PRIVACY_TIP_OUTLINED, "Privacy and your data", "privacy"))
         items.append(link(ft.Icons.INFO_OUTLINE, "About and licences", "about"))
         return [txt(t("Settings"), 22, W700), *items, txt(note, 12, color=GREY)]
+
+    # ---------- 5b. التقرير الأسبوعي والتصدير ----------
+    def report_view(self):
+        m = self.m
+        ios = PLATFORM == "ios"
+        rep = m.weekly()
+        cur = rep["this"]
+        verdicts = {"better": (t("Cooler than last week"), TEAL), "worse": (t("Hotter than last week"), ORANGE),
+                    "same": (t("About the same as last week"), NAVY),
+                    "first_week": (t("Your first week with Harara"), NAVY),
+                    "no_data": (t("No readings this week yet"), GREY)}
+        head, head_color = verdicts[rep["verdict"]]
+        sub = []
+        if rep["avg_change"] is not None:
+            sub.append(t("Average {avg} ({change} against last week).", avg=format_temp(cur["avg"], m.unit),
+                         change=i18n.ltr(f"{rep['avg_change']:+.1f}°")))
+        sub.append(t("{n} readings · {alerts} alerts (last week {prev}).", n=f"{cur['readings']:,}",
+                     alerts=rep["alerts"], prev=rep["alerts_prev"]))
+        if ios:
+            values = [None if d["level"] is None else LEVEL_ORDER.index(d["level"]) + 1 for d in rep["days"]]
+            lo, hi, limit = 0, 4, 3
+            stats = [(t("Hottest level"), level_label(cur["peak_level"]) if cur["peak_level"] else "--"),
+                     (t("Time hot"), "--" if cur["hot_share"] is None else f"{cur['hot_share'] * 100:.0f}%"),
+                     (t("Alerts"), str(rep["alerts"]))]
+        else:
+            values = [d["peak"] for d in rep["days"]]
+            lo, hi, limit = ((30, 100, LAPTOP_HOT_FROM) if PLATFORM == "windows" else (25, 50, m.policy.limit_c))
+            stats = [(t("Peak"), format_temp(cur["peak"], m.unit, False) if cur["peak"] else "--"),
+                     (t("Average"), format_temp(cur["avg"], m.unit, False) if cur["avg"] else "--"),
+                     (t("Alerts"), str(rep["alerts"]))]
+        pct = lambda x: "--" if x is None else f"{x * 100:.0f}%"
+        days = [t(datetime.fromtimestamp(d["start"] + 43200).strftime("%a")) for d in rep["days"]]
+        self.export_status = getattr(self, "export_status", "")
+        return [
+            self.header(t("Weekly report"), back_to="log"),
+            ft.Row([card(ft.Column([txt(head, 20, W700, head_color), *[txt(x, 13, color=GREY) for x in sub]],
+                                   spacing=4), bgcolor=SURFACE, border=ft.Border.all(1, BORDER), expand=True)]),
+            card(ft.Column([
+                txt(t("Hottest moment each day") if not ios else t("Hottest level each day"), 13, color=GREY),
+                self.bar_chart(values, lo, hi, limit, height=130),
+                ft.Row([txt(d, 11, color=GREY, expand=True, text_align=ft.TextAlign.CENTER) for d in days],
+                       spacing=5)], spacing=6), bgcolor=SURFACE, padding=16, border=ft.Border.all(1, BORDER)),
+            ft.Row([stat(label, value) for label, value in stats], spacing=10),
+            ft.Row([stat(t("Time warm or hotter"), pct(cur["warm_share"])),
+                    stat(t("Of that on the charger"), pct(cur["warm_on_charger"]))], spacing=10),
+            card(ft.Column([
+                txt(t("Export your readings"), 16, W600),
+                txt(t("Every reading from the last 30 days as a CSV file, for Excel or Google Sheets."), 13, color=GREY),
+                ft.Row([pill(t("Export CSV"), self.export_csv, height=44)]),
+                *([txt(self.export_status, 13, color=GREY)] if self.export_status else []),
+            ], spacing=8), bgcolor=MINT),
+        ]
+
+    async def export_csv(self, e=None):
+        name, data, n = self.m.export_csv()
+        if not n:
+            self.toast(t("No readings to export yet."))
+            return
+        try:
+            if PLATFORM in ("android", "ios"):
+                self._share = ft.Share()
+                await self._share.share_files([ft.ShareFile.from_bytes(data, mime_type="text/csv", name=name)],
+                                              subject=t("Harara readings"))
+                self.export_status = t("Exported {n} readings.", n=f"{n:,}")
+            else:
+                folder = os.path.join(os.path.expanduser("~"), "Documents", "Harara") if PLATFORM == "windows" else data_dir()
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, name)
+                with open(path, "wb") as fh:
+                    fh.write(data)
+                self.export_status = t("Saved {n} readings to {path}", n=f"{n:,}", path=path)
+                if PLATFORM == "windows":
+                    os.startfile(folder)          # noqa: S606  (shows the file in Explorer)
+        except Exception as ex:  # noqa: BLE001
+            print(f"export error: {ex}")
+            self.export_status = t("Export did not work on this device.")
+        self.render()
 
     # ---------- 8. الخصوصية وبياناتك (TM260 المحاضرة 4) ----------
     def privacy_view(self):
