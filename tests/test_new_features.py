@@ -186,3 +186,14 @@ def test_about_screen_lists_licences_in_arabic(tmp_path):
     assert "تراخيص المصادر المفتوحة" in words
     assert any("Apache" in w for w in words)
     assert any("مو جهاز سلامة" in w for w in words)
+
+
+def test_no_warm_notice_when_already_hot(tmp_path):
+    """Found on iPhone: after a Hot alert, the 'warm while charging' notice came 2 minutes later."""
+    sensor = FixedSensor(temp=None, level="hot", batt=60, charging=True)
+    app, m = make(tmp_path, platform="ios", lang="en", sensor=sensor)
+    r = m.tick()
+    assert r is not None                       # the normal Hot alert
+    m.make_alert(r)
+    m.tick()
+    assert m.charging_notice(now=m.last.timestamp + 120) is None
