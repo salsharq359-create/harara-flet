@@ -21,7 +21,7 @@ pythonpath = ["src"]
 org = "com.harara"
 product = "Harara"
 company = "Harara"
-copyright = "Harara"
+copyright = "Copyright © 2026 Yosra. All rights reserved."
 icon_background = "#132839"
 
 [tool.flet.app]
