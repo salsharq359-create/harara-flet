@@ -240,8 +240,8 @@ AR.update({
         "الآيفون يعطي مستوى الحرارة فقط وليس رقماً، لذلك لا يستطيع حرارة توقعها.",
     "This laptop does not share its temperature, so there is no forecast.":
         "هذا اللابتوب لا يشارك حرارته، لذلك لا يوجد توقع.",
-    "Rising {rate}° a minute: it may reach {limit} in about {m} min.":
-        "ترتفع {rate}° كل دقيقة: قد تصل إلى {limit} خلال {m} دقيقة تقريباً.",
+    "Rising {rate} a minute: it may reach {limit} in about {m} min.":
+        "ترتفع {rate} كل دقيقة: قد تصل إلى {limit} خلال {m} دقيقة تقريباً.",
     "Rising: about {temp} in 10 minutes.": "في ارتفاع: حوالي {temp} بعد 10 دقائق.",
     "Cooling down: about {temp} in 10 minutes.": "تبرد: حوالي {temp} بعد 10 دقائق.",
     "Steady: about {temp} in 10 minutes.": "ثابتة: حوالي {temp} بعد 10 دقائق.",
@@ -294,4 +294,87 @@ AR.update({
     "Exported {n} readings.": "تم تصدير {n} قراءة.",
     "Saved {n} readings to {path}": "تم حفظ {n} قراءة في {path}",
     "Export did not work on this device.": "التصدير لم يعمل على هذا الجهاز.",
+})
+
+# ---------- 0.7: danger level, its reasons and what to do ----------
+AR.update({
+    "Safe": "آمن", "Caution": "انتباه", "Elevated": "مرتفع", "Danger": "خطر", "Severe danger": "خطر شديد",
+    "Danger level": "درجة الخطورة",
+    "Why this colour?": "لماذا هذا اللون؟",
+    "What to do?": "ماذا نعمل؟",
+    "What to do now": "ماذا نعمل الآن",
+    "More actions": "إجراءات أخرى",
+    "Danger level: {level}": "درجة الخطورة: {level}",
+    "Colours: green safe, yellow caution, orange elevated, red danger, purple severe danger.":
+        "الألوان: الأخضر آمن، الأصفر انتباه، البرتقالي مرتفع، الأحمر خطر، البنفسجي خطر شديد.",
+    "No risk. Use your device normally.": "لا يوجد خطر. استخدمي جهازك بشكل طبيعي.",
+    "Getting warm. Nothing to worry about yet, but watch it.": "بدأ يسخن. لا داعي للقلق بعد، لكن راقبيه.",
+    "Rising risk. Act now so it does not get worse.": "الخطر يزيد. تصرفي الآن حتى لا يسوء.",
+    "High risk of overheating, which wears the battery. Act right away.": "خطر عالٍ من السخونة الزائدة، وهذا يضر البطارية. تصرفي فوراً.",
+    "Dangerous heat. Stop using the device now.": "حرارة خطيرة. توقفي عن استخدام الجهاز الآن.",
+    "This device does not share its temperature.": "هذا الجهاز لا يشارك حرارته.",
+    # reasons
+    "Battery temperature": "حرارة البطارية", "Laptop temperature": "حرارة اللابتوب",
+    "{what} {temp} is below the Warm band.": "{what} {temp} أقل من مستوى الدفء.",
+    "{what} {temp} is in the {band} band (from {start}).": "{what} {temp} في مستوى {band} (يبدأ من {start}).",
+    "The system reports the heat level {level}.": "النظام يبلغ عن مستوى حرارة {level}.",
+    "The system reports the heat level {level}, even at {temp}.": "النظام يبلغ عن مستوى حرارة {level}، مع أن الحرارة {temp}.",
+    "This laptop does not share its temperature with apps.": "هذا اللابتوب لا يشارك حرارته مع التطبيقات.",
+    "Charging while warm adds heat.": "الشحن والجهاز دافئ يزيد الحرارة.",
+    "Charging while warm with the battery nearly full ({pct}%).": "الشحن والجهاز دافئ والبطارية شبه ممتلئة ({pct}%).",
+    "Rising fast: up {rise} in the last 10 minutes.": "ترتفع بسرعة: زادت {rise} في آخر 10 دقائق.",
+    "The forecast passes the limit in about {m} min.": "التوقع يتجاوز الحد خلال {m} دقيقة تقريباً.",
+    "{app} is using {cpu}% of the processor.": "{app} يستخدم {cpu}% من المعالج.",
+    "The processor is busy ({cpu}%).": "المعالج مشغول ({cpu}%).",
+    "You are using {app}.": "أنتِ تستخدمين {app}.",
+    "{app} was on screen {min} min of the last 10.": "{app} كان على الشاشة {min} دقيقة من آخر 10.",
+    "Heavy use (games, camera or video).": "استخدام ثقيل (ألعاب أو كاميرا أو فيديو).",
+    "Heavy use or hot surroundings.": "استخدام ثقيل أو مكان حار.",
+    "Hot surroundings (sun or a hot car).": "مكان حار (الشمس أو سيارة حارة).",
+    # steps
+    "Stop using the phone now": "توقفي عن استخدام الجوال الآن",
+    "Close the game, camera or video. If it stays this hot, turn the phone off for 15 minutes.":
+        "أغلقي اللعبة أو الكاميرا أو الفيديو. إذا بقي بهذه الحرارة، أطفئي الجوال 15 دقيقة.",
+    "Save your work and stop": "احفظي عملك وتوقفي",
+    "Close heavy programs now. If it stays this hot, shut the laptop down for 15 minutes.":
+        "أغلقي البرامج الثقيلة الآن. إذا بقي بهذه الحرارة، أطفئي اللابتوب 15 دقيقة.",
+    "Unplug the charger": "افصلي الشاحن",
+    "Charging while hot is the biggest heat source.": "الشحن والجهاز حار هو أكبر مصدر للحرارة.",
+    "Unplug the charger: the battery is at {pct}%": "افصلي الشاحن: البطارية {pct}%",
+    "Charging a nearly full battery while it is hot wears it fastest.": "شحن بطارية شبه ممتلئة وهي حارة يستهلكها أسرع شيء.",
+    "Close {app}": "أغلقي {app}",
+    "It is the program working the processor hardest. Task Manager can end it.":
+        "هو البرنامج الذي يشغّل المعالج أكثر. تستطيع إدارة المهام إنهاءه.",
+    "It is the app heating the device the most right now.": "هو التطبيق الذي يسخّن الجهاز أكثر الآن.",
+    "Close heavy programs": "أغلقي البرامج الثقيلة",
+    "Games, video editing and many browser tabs work the processor hardest.":
+        "الألعاب وتحرير الفيديو وكثرة تبويبات المتصفح تشغّل المعالج أكثر.",
+    "Pause games, camera and video": "أوقفي الألعاب والكاميرا والفيديو",
+    "These work the processor and screen hardest.": "هذه تشغّل المعالج والشاشة أكثر.",
+    "Take a 10-minute break": "خذي استراحة 10 دقائق",
+    "The heat is climbing fast. A short pause stops it before it gets worse.":
+        "الحرارة ترتفع بسرعة. استراحة قصيرة توقفها قبل أن تزيد.",
+    "Act now: the limit is about {m} min away": "تصرفي الآن: الحد بعد {m} دقيقة تقريباً",
+    "Unplugging and closing heavy apps now keeps it from getting hot.":
+        "فصل الشاحن وإغلاق التطبيقات الثقيلة الآن يمنعه من أن يسخن.",
+    "Move out of the sun": "ابتعدي عن الشمس",
+    "Never leave the phone in a parked car or on a sunny dashboard.": "لا تتركي الجوال في سيارة واقفة أو على التابلوه في الشمس.",
+    "Keep the vents clear": "اتركي فتحات التهوية مفتوحة",
+    "Use the laptop on a desk, not on a bed, blanket or your lap.": "استخدمي اللابتوب على طاولة، وليس على السرير أو البطانية أو الحضن.",
+    "Take off the case": "انزعي الغطاء",
+    "A thick case keeps the heat in.": "الغطاء السميك يحبس الحرارة.",
+    "Put it on a cool, hard surface": "ضعيه على سطح بارد وصلب",
+    "In the shade or an air-conditioned room, screen off.": "في الظل أو في غرفة مكيفة، والشاشة مطفأة.",
+    "Turn on battery saver": "شغّلي وضع توفير البطارية",
+    "It limits background work and processor speed.": "يقلل العمل في الخلفية وسرعة المعالج.",
+    "Lower the brightness": "خففي السطوع",
+    "The screen is one of the main heat sources.": "الشاشة من أكبر مصادر الحرارة.",
+    "Do not put it in the fridge, freezer or water": "لا تضعيه في الثلاجة أو الفريزر أو الماء",
+    "Sudden cold can leave water inside the device. Let it cool slowly.": "البرودة المفاجئة قد تترك ماء داخل الجهاز. اتركيه يبرد بهدوء.",
+    "If the battery swells, smells or is too hot to hold": "إذا انتفخت البطارية أو طلعت منها رائحة أو صار لا يُمسك من الحرارة",
+    "Stop using it and take it to a service centre.": "توقفي عن استخدامه وخذيه إلى مركز الصيانة.",
+    "No action needed": "لا يلزم أي إجراء",
+    "Keep it out of the sun and avoid gaming on the charger.": "أبعديه عن الشمس وتجنبي اللعب وهو على الشاحن.",
+    "Keep an eye on it": "راقبيه",
+    "Harara will warn you if it gets worse.": "حرارة سينبهك إذا زادت.",
 })
