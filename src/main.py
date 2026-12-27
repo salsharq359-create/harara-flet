@@ -19,13 +19,15 @@ from core import actions, i18n, usage
 from core.i18n import level_label, t
 from core.algorithms import RollingWindow
 from core.platform_info import current_platform
+from core.risk import (RISK_COLOR, RISK_COLOR_DARK, RISK_ORDER, CAUTION, reason_text, risk_label,
+                       risk_meaning, step_text)
 from core.rules import LAPTOP_HOT_FROM, LEVEL_ORDER, format_temp, suggestions_for
 from core.sensors import make_sensor
 from core.storage import Store
 from monitor import Monitor
 
 PLATFORM = current_platform()
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 LICENCES = [  # TM260 Meeting 5: credit every open-source part and its licence
     ("Python", "Python Software Foundation License"),
     ("Flet, flet-notifications", "Apache License 2.0"),
@@ -228,6 +230,7 @@ class HararaApp:
             self.m.top_program = self.programs[0] if self.programs else None
             if self.m.last is not None:
                 self.m.update_causes(self.m.last, self.m.window.rise())
+                self.m.update_risk(self.m.last, self.m.window.rise())
         finally:
             self._programs_loading = False
         if self.screen in ("apps", "home"):
@@ -286,6 +289,75 @@ class HararaApp:
             self.open_battery()
         elif key == "heavy_apps":
             self.go("apps")
+
+    # ---------- 0.7: danger level ----------
+    @staticmethod
+    def risk_color(level: str) -> str:
+        return (RISK_COLOR_DARK if DARK_ON else RISK_COLOR)[level]
+
+    @staticmethod
+    def risk_fg(level: str) -> str:
+        """Text on a danger colour: dark on yellow and on every dark-mode colour, white otherwise."""
+        return "#0E1726" if DARK_ON or level == CAUTION else "#FFFFFF"
+
+    def risk_scale(self, level: str):
+        """Five colours from safe to severe danger; the current one is taller."""
+        return ft.Row([ft.Container(expand=True, height=16 if name == level else 8, border_radius=4,
+                                    bgcolor=self.risk_color(name),
+                                    tooltip=risk_label(name)) for name in RISK_ORDER],
+                      spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def risk_card(self):
+        """Part 1: the danger level, its colour and why it has that colour."""
+        rk = self.m.risk
+        color = self.risk_color(rk.level)
+        reasons = [ft.Row([
+            ft.Container(width=8, height=8, bgcolor=color, border_radius=4, margin=ft.Margin.only(top=7)),
+            txt(reason_text(k, v, self.m.unit), 14, expand=True),
+            txt(i18n.ltr(f"+{round(pts)}"), 13, W600, GREY) if pts else ft.Container(),
+        ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START) for k, v, pts in rk.reasons[:5]]
+        score = f"{rk.score}/100" if rk.score is not None else "--"
+        parts = [
+            ft.Row([ft.Icon(ft.Icons.HEALTH_AND_SAFETY, color=color, size=32),
+                    ft.Column([txt(t("Danger level"), 13, color=GREY), txt(risk_label(rk.level), 21, W700, color)],
+                              spacing=0, expand=True),
+                    txt(i18n.ltr(score), 22, W700, color)],
+                   spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            txt(risk_meaning(rk.level), 14, color=GREY),
+        ]
+        if rk.score is not None:
+            parts += [self.risk_scale(rk.level),
+                      txt(t("Colours: green safe, yellow caution, orange elevated, red danger, purple severe danger."),
+                          12, color=GREY)]
+        if reasons:
+            parts += [txt(t("Why this colour?"), 15, W600), *reasons]
+        parts.append(ft.Row([pill(t("What to do?"), self.open_actions, bg=color, fg=self.risk_fg(rk.level),
+                                  height=46)]))
+        return ft.Container(content=ft.Column(parts, spacing=10), bgcolor=SURFACE, border_radius=16,
+                            padding=16, border=ft.Border.all(2, color))
+
+    def risk_steps(self):
+        """Part 2: what to do, numbered, most urgent first."""
+        rk = self.m.risk
+        color = self.risk_color(rk.level) if rk.level in RISK_ORDER else GREY
+        rows = []
+        for i, step in enumerate(rk.steps, 1):
+            title, detail = step_text(step)
+            if step.action == "brightness" and PLATFORM == "android":
+                trailing = ft.Switch(value=self.m.brightness_lowered, active_color=ORANGE,
+                                     on_change=lambda e: self.toggle_brightness(e.control.value))
+            elif step.action in ("power_saver", "heavy_apps"):
+                trailing = ft.FilledButton(t("Open") if step.action == "power_saver" else t("View"),
+                                           on_click=lambda e, k=step.action: self.run_action(k),
+                                           style=ft.ButtonStyle(bgcolor=BTN, color=BTN_FG))
+            else:
+                trailing = ft.Container()
+            number = ft.Container(content=txt(str(i), 15, W700, self.risk_fg(rk.level)), width=30, height=30,
+                                  bgcolor=color, border_radius=15, alignment=ft.Alignment.CENTER)
+            rows.append(card(ft.Row([number,
+                                     ft.Column([txt(title, 16, W600), txt(detail, 13, color=GREY)], spacing=2, expand=True),
+                                     trailing], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)))
+        return rows
 
     def manage_apps(self, e=None):
         if usage.top_apps() == []:
@@ -370,6 +442,7 @@ class HararaApp:
         return [
             ft.Row([self.logo(36), txt(t("Home"), 22, W700)], spacing=10),
             ft.Row([self.gauge()], alignment=ft.MainAxisAlignment.CENTER),
+            self.risk_card(),
             ft.Row([stat(t("Battery"), m.battery_text), stat(t("Charger"), m.charger_text), third], spacing=10),
             self.forecast_card(),
             card(ft.Column(tip, spacing=8), bgcolor=WARM_CARD, padding=16),
@@ -424,6 +497,9 @@ class HararaApp:
             ft.Container(bgcolor=LEVEL_BG[m.level], border_radius=24, padding=22, content=ft.Column([
                 ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=color, size=40),
                 txt(m.alert_big, 64, W700, color),
+                ft.Container(content=txt(m.risk_text, 14, W600, self.risk_fg(m.risk.level)),
+                             bgcolor=self.risk_color(m.risk.level), border_radius=14,
+                             padding=ft.Padding.symmetric(horizontal=12, vertical=4)),
                 txt(t("Alerts at: Hot or Critical") if ios else t("Safe limit: {limit}", limit=m.limit_text), 15, color=GREY),
             ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4), alignment=ft.Alignment.CENTER),
             card(ft.Column([
@@ -442,7 +518,14 @@ class HararaApp:
         rows = []
         n_apps = len(usage.top_apps() or [])
         saver_on = bool(m.last and m.last.power_saver)
+        covered = set()
+        for step in m.risk.steps:
+            covered |= {step.key, step.action}
+            if step.key == "pause_heavy":
+                covered.add("pause_games")
         for s in suggestions_for(m.last, m.brightness_lowered, power_saver_on=saver_on, heavy_apps=n_apps) if m.last else []:
+            if s.key in covered:
+                continue
             kind = s.kind
             if kind == "toggle" and PLATFORM != "android":
                 kind = "tip"            # تغيير السطوع من التطبيق متاح على أندرويد فقط
@@ -468,9 +551,20 @@ class HararaApp:
             rows.append(card(ft.Row([
                 ft.Column([txt(title, 16, W600), txt(t(s.detail), 13, color=GREY)], spacing=2, expand=True),
                 trailing], vertical_alignment=ft.CrossAxisAlignment.CENTER)))
+        steps = self.risk_steps()
+        color = self.risk_color(m.risk.level)
+        top = []
+        if steps:
+            top = [ft.Row([txt(t("What to do now"), 18, W700, expand=True),
+                           ft.Container(content=txt(risk_label(m.risk.level), 13, W600, self.risk_fg(m.risk.level)),
+                                        bgcolor=color, border_radius=12,
+                                        padding=ft.Padding.symmetric(horizontal=10, vertical=3))]),
+                   *steps]
+        more = [txt(t("More actions"), 18, W700), *rows] if rows else []
         return [
             self.header(t("Suggested Actions")),
-            *rows,
+            *top,
+            *more,
             card(ft.Column([
                 txt(t("Now"), 13, color=GREY),
                 txt(m.temp_text, 34, W700, LEVEL_COLOR[m.level]),

@@ -8,6 +8,7 @@ import time
 from core import packet, usage
 from core.algorithms import RollingWindow
 from core.causes import detect_causes
+from core.risk import assess, risk_label
 from core.forecast import linear_forecast
 from core.report import csv_bytes, weekly_report
 from core.i18n import level_label, ltr, t
@@ -61,6 +62,8 @@ class Monitor:
         self._recent_app_ts = -1e18
         self.top_program = None             # Windows: (program, %) set by the screen
         self._forecast_ts = -1e18           # last early warning from the forecast
+        # 0.7: danger level
+        self.risk = assess(None)
 
     @property
     def is_ios(self) -> bool:
@@ -131,6 +134,7 @@ class Monitor:
         self.cpu_text = f"{r.cpu_pct:.0f}%" if r.cpu_pct is not None else "--"
         self.update_forecast(r)
         self.update_causes(r, rise)
+        self.update_risk(r, rise)
         tips = suggestions_for(r, self.brightness_lowered)
         if no_laptop_temp:
             self.tip_text = t("This laptop does not share its temperature with apps, so Harara shows "
@@ -167,8 +171,9 @@ class Monitor:
         pred = format_temp(f.predicted_c, self.unit)
         minutes = f.minutes_to(self.hot_from)
         if minutes is not None and minutes <= 10:
-            self.forecast_text = t("Rising {rate}° a minute: it may reach {limit} in about {m} min.",
-                                   rate=f"{f.per_min:.1f}", limit=format_temp(self.hot_from, self.unit),
+            per_min = f.per_min * 9 / 5 if self.unit == "F" else f.per_min
+            self.forecast_text = t("Rising {rate} a minute: it may reach {limit} in about {m} min.",
+                                   rate=f"{per_min:.1f}°{self.unit}", limit=format_temp(self.hot_from, self.unit),
                                    m=f"{max(1, round(minutes))}")
         elif f.trend == "rising":
             self.forecast_text = t("Rising: about {temp} in 10 minutes.", temp=pred)
@@ -209,6 +214,16 @@ class Monitor:
             return
         labels = [cause_label(k, v) for k, v in self.causes]
         self.cause_text = t("Likely cause: {causes}.", causes=" + ".join(labels))
+
+    # ---------- 0.7: danger level ----------
+    def update_risk(self, r, rise=None):
+        f = self.forecast
+        minutes = f.minutes_to(self.hot_from) if f is not None else None
+        self.risk = assess(r, rise=rise, forecast_minutes=minutes, causes=self.causes, platform=self.platform)
+
+    @property
+    def risk_text(self) -> str:
+        return t("Danger level: {level}", level=risk_label(self.risk.level))
 
     # ---------- 0.6: weekly report and export ----------
     def weekly(self, now=None) -> dict:
@@ -287,6 +302,8 @@ class Monitor:
             self.alert_body = t("Your iPhone is running hot. Open Harara for suggested actions.")
         if self.cause_text:
             self.alert_body += " " + self.cause_text
+        if self.risk.score is not None:
+            self.alert_body = f"{self.risk_text} ({self.risk.score}/100). " + self.alert_body
         return self.alert_title, self.alert_body
 
     # ---------- إجراءات المستخدم ----------
